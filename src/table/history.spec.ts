@@ -68,6 +68,46 @@ describe('history', () => {
     ]);
   });
 
+  it('a joining group takes in the moves that started it: a drop and all its handler does after, awaits and all, is one step', async () => {
+    const t = fake();
+    const h = t.history();
+    // The drop: the table moves, then the game's handler runs - and awaits before it carries on.
+    t.move('stock', 'waste', 'drag');
+    const action = h.group(async () => {
+      await tick();
+      await tick();
+      t.move('waste', 'home');
+      t.game.passes = 1;
+    }, 'a drop', { join: true });
+    await tick();
+    expect(h.steps.length).toBe(1);
+    await action;
+    expect(h.steps.length).toBe(2);
+    expect(h.current.label).toBe('a drop');
+    expect(h.current.moves.map((m) => `${m.from}>${m.to}`)).toEqual(['stock>waste', 'waste>home']);
+    expect(h.current.game).toEqual({ score: 0, passes: 1 });
+    // One undo takes all of it back.
+    await h.undo();
+    expect(t.state.zones['stock']).toHaveLength(6);
+    expect(t.game.passes).toBe(0);
+  });
+
+  it('a group that does not join leaves the moves before it to the action before', async () => {
+    const t = fake();
+    const h = t.history();
+    t.move('stock', 'waste', 'drag');
+    await h.group(async () => { t.move('waste', 'home'); });
+    expect(h.steps.length).toBe(3);
+  });
+
+  it('a group that moves nothing but changes the game is a step: a turn passed', async () => {
+    const t = fake();
+    const h = t.history();
+    await h.group(() => { t.game.passes = 1; }, 'pass', { join: true });
+    expect(h.steps.length).toBe(2);
+    expect(h.current.game).toEqual({ score: 0, passes: 1 });
+  });
+
   it('a group is one step however long it awaits', async () => {
     const t = fake();
     const h = t.history();

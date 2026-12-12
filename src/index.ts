@@ -46,7 +46,7 @@ export { Renderer } from './gl/renderer.js';
 export { lensDistance, project, cardRotation, unprojectOntoPlane } from './gl/lens.js';
 
 export { CardSprite } from './art/card-sprite.js';
-export { cardsReady, loadingReport } from './art/loading.js';
+export { cardsReady, cardsRevealed, loadingReport } from './art/loading.js';
 export { PERSISTED_ART_VERSION, PersistedArt } from './art/persisted-art.js';
 export type { LoadingReport, LoadingStage, LoadingStageId } from './art/loading.js';
 export type { ArtKind, ArtStatus } from './art/card-art.js';
@@ -82,7 +82,7 @@ export { flipCard } from './play/flip.js';
 export type { FlipOptions } from './play/flip.js';
 export { RIFFLE_DEPTH, RIFFLE_HAND_DEPTH, riffleShuffle } from './play/riffle.js';
 export type { RiffleOptions } from './play/riffle.js';
-export { HandZone, Pile, Table, Zone, createTable } from './table/table.js';
+export { HandZone, Pile, Table, Zone, aimedAt, createTable } from './table/table.js';
 export type {
   Accepts, CanTake, DragOptions, FlickRelease, TableDealOptions, HandOptions, MoveCause, MoveOptions, PileOptions, SyncOptions,
   TableMove, TableOptions, TableTap, ZoneRules,
@@ -114,6 +114,10 @@ export type { Glyph, GlyphCacheOptions, GlyphHost, GlyphPlace, GlyphStyle, LineL
 export { formatClock, formatNumber, parseColor } from './ui/format.js';
 export type { ClockFormat, NumberFormat } from './ui/format.js';
 export { Toaster, toastsOf } from './ui/toast.js';
+export {
+  PARTICLE_SHAPES, Particles, burstLength, particleAt, particlesOf, seedParticles, stillEffect,
+} from './scene/particles.js';
+export type { BurstOptions, ParticleEffect, ParticleSeed, ParticleShape, ParticleState, Range } from './scene/particles.js';
 export type { FloatOptions, ToastHandle, ToastOptions, ToasterOptions } from './ui/toast.js';
 export { ToastQueue, durationFor } from './ui/toast-queue.js';
 export type { ToastPhase, ToastPlace, ToastPolicy, ToastSpec, ToastState } from './ui/toast-queue.js';

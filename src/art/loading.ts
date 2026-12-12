@@ -133,3 +133,37 @@ export function loadingReport(board: Board): LoadingReport {
 export function cardsReady(board: Board): Promise<void> {
   return Loading.of(board).whenReady();
 }
+
+/** What `cardsRevealed` needs of a board: a frame to look again on. */
+export interface RevealHost {
+  on(event: 'update', handler: () => void): unknown;
+  off(event: 'update', handler: () => void): unknown;
+  keepAwake(): () => void;
+}
+
+/**
+ * Resolves once every one of these cards is drawn - on a board that waits
+ * for art, once each card's own faces and back are finished (failed art is
+ * nobody's wait). Unlike `cardsReady`, which is the first time anything on
+ * the board was ready, this asks of these cards now: a deck in a style not
+ * yet painted, a scene's new cards. Deal after it, and the deal is seen -
+ * not run while the cards are invisible, so that they appear already dealt.
+ *
+ * `within`: give up after this many ms and resolve `false` (true when they
+ * are all drawn).
+ */
+export function cardsRevealed(board: RevealHost, cards: readonly { readonly revealed: boolean }[], within = Infinity): Promise<boolean> {
+  if (cards.every((c) => c.revealed)) return Promise.resolve(true);
+  return new Promise((resolve) => {
+    const release = board.keepAwake();
+    const started = Date.now();
+    const look = () => {
+      const all = cards.every((c) => c.revealed);
+      if (!all && Date.now() - started < within) return;
+      board.off('update', look);
+      release();
+      resolve(all);
+    };
+    board.on('update', look);
+  });
+}

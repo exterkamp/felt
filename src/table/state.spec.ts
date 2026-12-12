@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vitest';
-import { type TableState, cloneState, diffStates, isTableState, sameState, stateFits } from './state.js';
+import { type TableState, cloneState, diffStates, isTableState, sameState, stateFits, tableFits } from './state.js';
+import type { Table } from './table.js';
 
 const base = (): TableState => ({
   zones: { stock: ['a', 'b'], 'column-0': ['c', 'd'], waste: [] },
@@ -58,5 +59,15 @@ describe('table states', () => {
     expect(stateFits(base(), ['stock', 'column-0', 'waste'], 'abcde')).toBe(true);
     expect(stateFits(base(), ['stock', 'waste'], 'abcde')).toBe(false);
     expect(stateFits(base(), ['stock', 'column-0', 'waste'], 'abcd')).toBe(false);
+  });
+
+  it('fits a table with a card it has made since it began - one a game spawned', () => {
+    // A table knows the cards it was given and the ones made since: undo of a
+    // spawned card's removal must be able to make it again.
+    const known = new Set('abcd');
+    const table = { zones: ['stock', 'column-0', 'waste'].map((id) => ({ id })), knownIds: () => known.values() } as unknown as Table;
+    expect(tableFits(table, base())).toBe(false);
+    known.add('e');
+    expect(tableFits(table, base())).toBe(true);
   });
 });
