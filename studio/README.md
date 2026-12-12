@@ -2,7 +2,7 @@
 
 Make a card game in the browser, on felt: lay out the table, script its
 rules, play it, and keep it as one project file. Klondike (solitaire),
-Crazy Eights (you against the computer) and Blackjack (a two-colour shoe,
+Crazy Eights (you against two computers), Go Fish and Blackjack (a two-colour shoe,
 spawned fresh) ship as examples made entirely in the studio.
 
 An Angular 22 app (Material 3, NgRx SignalStore, zoneless) in its own
@@ -256,8 +256,20 @@ Books of four are laid on a pile fanned in groups (`fanEvery: 4`, Details ›
 Fan In Groups Of: four squared, a gap between books). When every book is
 made, `win(message)` or `lose(message)` ends it: `lose` is a game lost - a
 `lost` event, the record's `result`, the scene's `onLose`, the banner - and
-final (undo does not take it back). Crazy Eights now loses with it when the
+final (undo does not take it back). Crazy Eights loses with it when a
 computer goes out first.
+
+**Crazy Eights** is the example of the turn order. There are three seats,
+you, West and East, played clockwise, and the two computers share one
+brain script. A queen skips the next player (`turns.skip()`) and an ace
+turns the order round (`turns.reverse()`). Both are worked out in the
+discard pile's `passAfter`, and the computers play them first. A turn has
+two phases, `play` and `drew`: drawing a card you could play moves on to
+`drew` (`turns.nextPhase()`), and `onPhase` turns Draw into Pass. The
+scene's `onTurnEnd` floats "Last card!" over a hand that is down to one.
+The screen shows the direction of play and whose turn it is
+(`{turns.direction === 1 ? '↻' : '↺'}`) and the round (`{turns.round}`).
+Statistics count skips, reverses and the most rounds in a game.
 
 **The turn order** is the engine's `Turns` (`src/table/turns.ts`), which
 any felt game can use without the studio: seats in order, a direction of

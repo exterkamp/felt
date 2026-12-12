@@ -125,6 +125,8 @@ export interface Game {
   readonly lost: boolean;
   /** Whose turn it is, with seats; undefined without. */
   readonly turn: SeatHandle | undefined;
+  /** The turn order - direction, round, phase - with seats; undefined without. Read it; scripts change it. */
+  readonly order: Turns<SeatHandle> | undefined;
   /** An AI seat is taking its turn. */
   readonly thinking: boolean;
   /** The pages open, bottom first, by id. */
@@ -1265,6 +1267,7 @@ export function startGame(scene: SceneDoc, host: GameHost, seed = Math.floor(Mat
     get won() { return won; },
     get lost() { return lost; },
     get turn() { return whoseTurn(); },
+    order,
     get thinking() { return thinking; },
     get openPages() { return [...open]; },
     get record() { return current; },

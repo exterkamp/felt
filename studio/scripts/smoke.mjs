@@ -748,8 +748,9 @@ await sleep(200);
 check(await clickText('Make a Copy'), 'Crazy Eights can be copied from the templates');
 check(await until(`__editor?.store.project()?.name === 'Crazy Eights' && !!__editor.viewport()?.board`, 8000), 'it opens in the editor');
 const eSeats = await evaluate(`__editor.store.scene().seats.map((s) => s.id + ':' + s.kind).join(' ')`);
-check(eSeats === 'you:human computer:ai', `it has two seats, in turn order (${eSeats})`);
-await evaluate(`[...document.querySelectorAll('app-outliner-panel [role=option]')].find((r) => r.textContent.includes('Computer')).click()`);
+check(eSeats === 'you:human west:ai east:ai', `it has three seats, in turn order (${eSeats})`);
+check(await evaluate(`__editor.store.scene().phases.join(',') === 'play,drew'`), 'and two turn phases: play, drew');
+await evaluate(`[...document.querySelectorAll('app-outliner-panel [role=option]')].find((r) => r.textContent.includes('West')).click()`);
 check(await until(`!!document.querySelector('#d-skind') && document.querySelector('#d-skind').value === 'ai'`, 3000), 'selecting a seat shows it in Details, played by the computer');
 await sleep(400);
 await shot('11-eights-seat');
@@ -770,12 +771,12 @@ await evaluate(`__editor.store.undo()`);
 check(await until(`__editor.store.scene().decks[0].ranks.length === 13`, 2000), 'and undo puts it back');
 
 // Object scripts: the computer's brain is its seat's own script.
-await evaluate(`__editor.store.select({ kind: 'seat', id: 'computer' })`);
+await evaluate(`__editor.store.select({ kind: 'seat', id: 'west' })`);
 check(await until(`[...document.querySelectorAll('app-object-script .hook-name.on')].map((h) => h.textContent.trim()).join(' ') === 'onTurn aiTurn'`, 3000),
-  'the computer seat\'s Details lists its script\'s hooks: onTurn, aiTurn');
+  'a computer seat\'s Details lists its script\'s hooks: onTurn, aiTurn - not the scene\'s onTurnEnd or onPhase');
 await clickText('Open Script', 'app-object-script button');
 check(await until(`document.querySelector('#object-script')?.value.includes('async function aiTurn()')`, 3000), 'Open Script shows its own script as a document tab');
-check(await evaluate(`[...document.querySelectorAll('.docs .tab')].some((t) => t.textContent.includes('computer'))`), 'in a tab named for it');
+check(await evaluate(`[...document.querySelectorAll('.docs .tab')].some((t) => t.textContent.includes('west'))`), 'in a tab named for it');
 await sleep(300);
 await shot('11c-eights-seat-script');
 // A hook added from Details: the title label learns to answer a tap.
@@ -797,18 +798,20 @@ await clickText('Viewport', '.docs button');
 
 await clickText('Play', '.toolbar button');
 const eg = `__editor.viewport().session().game`;
-check(await until(`${eg}.zones.mine.size === 7 && ${eg}.zones.theirs.size === 7 && ${eg}.zones.discard.size === 1`, 15000), 'seven cards each, one turned up');
+check(await until(`${eg}.zones.mine.size === 7 && ${eg}.zones.westHand.size === 7 && ${eg}.zones.eastHand.size === 7 && ${eg}.zones.discard.size === 1`, 15000), 'seven cards each, one turned up');
 check(await until(`${eg}.turn?.id === 'you'`, 3000), 'and it is your turn');
 await sleep(800);
-const shown = await evaluate(`(() => { const g = ${eg}; return { theirs: g.zones.theirs.cards.filter((c) => c.shownFace).length,
-  theirsUp: g.zones.theirs.cards.filter((c) => c.card.faceUp).length, mine: g.zones.mine.cards.filter((c) => c.shownFace).length }; })()`);
-check(shown.theirs === 0 && shown.theirsUp === 7 && shown.mine === 7, `the computer's hand shows you its backs; yours shows faces (${JSON.stringify(shown)})`);
+const shown = await evaluate(`(() => { const g = ${eg}; const theirs = [...g.zones.westHand.cards, ...g.zones.eastHand.cards]; return { theirs: theirs.filter((c) => c.shownFace).length,
+  theirsUp: theirs.filter((c) => c.card.faceUp).length, mine: g.zones.mine.cards.filter((c) => c.shownFace).length }; })()`);
+check(shown.theirs === 0 && shown.theirsUp === 14 && shown.mine === 7, `the computers' hands show you their backs; yours shows faces (${JSON.stringify(shown)})`);
 await shot('12-eights-deal');
 
 // Your turn: a card you can play onto the discard, or Draw. The computer's
 // whole turn can be over between two looks, so it is counted by its undo
-// step (labelled "computer's turn"), not caught in the act.
-const aiTurns = `${eg}.history.steps.slice(0, ${eg}.history.index + 1).filter((s) => s.label === "computer's turn").length`;
+// step (labelled "west's turn", "east's turn"), not caught in the act.
+const aiStep = `((s) => s.label === "west's turn" || s.label === "east's turn")`;
+const aiTurns = `${eg}.history.steps.slice(0, ${eg}.history.index + 1).filter(${aiStep}).length`;
+const theirSize = `(${eg}.zones.westHand.size + ${eg}.zones.eastHand.size)`;
 const before = await evaluate(`(() => { const g = ${eg}; return { mine: g.zones.mine.size, discard: g.zones.discard.size, stock: g.zones.stock.size }; })()`);
 const play = await evaluate(`(() => { const g = ${eg}; const top = g.zones.discard.topCard;
   const c = g.zones.mine.cards.find((s) => s.card.rank !== '8' && (s.card.suit === top.suit || s.card.rank === top.rank));
@@ -820,25 +823,24 @@ if (play) {
   await tapBoard(240, 525);
   check(await until(`${eg}.zones.mine.size === ${before.mine + 1}`, 5000), 'nothing to play: Draw (a felt button, its own onPress) draws you a card');
   // A playable draw leaves the turn with you, the button now Pass: decided by the game's state, not the clock.
-  await until(`${eg}.turn?.id === 'computer' || (${eg}.state.drew === true && ${eg}.turn?.id === 'you' && !${eg}.history.busy && !${eg}.table.busy)`, 6000);
+  await until(`${eg}.turn?.ai || (${eg}.order.phase === 'drew' && ${eg}.turn?.id === 'you' && !${eg}.history.busy && !${eg}.table.busy)`, 6000);
   await sleep(300);
-  if (await evaluate(`${eg}.state.drew === true && ${eg}.turn?.id === 'you'`)) await tapBoard(240, 525);
+  if (await evaluate(`${eg}.order.phase === 'drew' && ${eg}.turn?.id === 'you'`)) await tapBoard(240, 525);
 }
-check(await until(`${aiTurns} === 1 && ${eg}.turn?.id === 'you' && !${eg}.thinking`, 10000), 'the computer takes its turn (its seat\'s aiTurn) and passes back');
-const after = await evaluate(`(() => { const g = ${eg}; return { theirs: g.zones.theirs.size, discard: g.zones.discard.size, stock: g.zones.stock.size }; })()`);
-check(after.theirs !== 7 || after.discard > before.discard + (play ? 1 : 0), `the computer played or drew (${JSON.stringify(after)})`);
+check(await until(`${aiTurns} >= 1 && ${eg}.turn?.id === 'you' && !${eg}.thinking && !${eg}.table.busy`, 20000), 'the computers take their turns (each seat\'s aiTurn) and it comes back to you');
+const after = await evaluate(`(() => { const g = ${eg}; return { theirs: g.zones.westHand.size + g.zones.eastHand.size, discard: g.zones.discard.size, stock: g.zones.stock.size }; })()`);
+check(after.theirs !== 14 || after.discard > before.discard + (play ? 1 : 0), `the computers played or drew (${JSON.stringify(after)})`);
 await sleep(600);
 await shot('13-eights-turns');
-const eightsHistory = `JSON.stringify({ turn: ${eg}.turn?.id, theirs: ${eg}.zones.theirs.size, mine: ${eg}.zones.mine.size, discard: ${eg}.zones.discard.size,
-  index: ${eg}.history.index, steps: ${eg}.history.steps.map((s) => (s.label ?? '-') + ':' + s.game?.turn + ':' + s.moves.map((m) => m.from + '>' + m.to).join(',')) })`;
-console.log('    before undo:', await evaluate(eightsHistory));
+const eightsHistory = `JSON.stringify({ turn: ${eg}.turn?.id, theirs: ${theirSize}, mine: ${eg}.zones.mine.size, discard: ${eg}.zones.discard.size,
+  index: ${eg}.history.index, steps: ${eg}.history.steps.map((s) => (s.label ?? '-') + ':' + s.game?.turns?.index + ':' + s.moves.map((m) => m.from + '>' + m.to).join(',')) })`;
 await evaluate(`__editor.viewport().session().undo()`);
-const backPast = await until(`${eg}.turn?.id === 'you' && ${eg}.zones.theirs.size === 7 && ${aiTurns} === 0`, 6000);
+const backPast = await until(`${eg}.turn?.id === 'you' && ${theirSize} === 14 && ${aiTurns} === 0 && ${eg}.order.round === 1`, 6000);
 if (!backPast) console.log('    after undo: ', await evaluate(eightsHistory));
-check(backPast, 'Undo goes back past the computer\'s turn to yours');
+check(backPast, 'Undo goes back past the computers\' turns to yours - round 1 again');
 // A new deal, for the Draw button from a turn's start.
 await evaluate(`__editor.viewport().session().newGame()`);
-await until(`${eg}.zones.mine.size === 7 && ${eg}.zones.theirs.size === 7 && ${eg}.zones.discard.size === 1 && ${eg}.turn?.id === 'you' && !${eg}.table.busy`, 15000);
+await until(`${eg}.zones.mine.size === 7 && ${eg}.zones.westHand.size === 7 && ${eg}.zones.eastHand.size === 7 && ${eg}.zones.discard.size === 1 && ${eg}.turn?.id === 'you' && !${eg}.table.busy`, 15000);
 // The Draw button, every time: its own onPress draws; a card you cannot play passes the turn, one you can makes it Pass.
 await sleep(400);
 const mineNow = await evaluate(`${eg}.zones.mine.size`);
@@ -846,16 +848,50 @@ await tapBoard(240, 525);
 check(await until(`${eg}.zones.mine.size === ${mineNow + 1}`, 5000), 'Draw (a felt button with its own onPress) draws you a card');
 // Settled: either the draw could not be played (the computer's turn now), or it could - you have drawn, it is
 // still your turn, and the button is Pass. Decided by the game's own state, not the clock.
-await until(`${eg}.turn?.id === 'computer' || (${eg}.state.drew === true && ${eg}.turn?.id === 'you' && !${eg}.history.busy && !${eg}.table.busy)`, 6000);
+await until(`${eg}.turn?.ai || (${eg}.order.phase === 'drew' && ${eg}.turn?.id === 'you' && !${eg}.history.busy && !${eg}.table.busy)`, 6000);
 await sleep(300);
-if (await evaluate(`${eg}.state.drew === true && ${eg}.turn?.id === 'you'`)) await tapBoard(240, 525);
-check(await until(`${aiTurns} === 1 && ${eg}.turn?.id === 'you' && !${eg}.thinking && !${eg}.history.busy`, 10000), 'and the turn goes round the computer and back');
-const theirsBeforeAi = await evaluate(`${eg}.history.steps[${eg}.history.steps.findIndex((s) => s.label === "computer's turn") - 1]?.table.zones.theirs.length`);
+if (await evaluate(`${eg}.order.phase === 'drew' && ${eg}.turn?.id === 'you'`)) {
+  check(await evaluate(`${eg}.order.phaseIndex === 1 && ${eg}.record.events.some((e) => e.type === 'phase' && e.phase === 'drew' && e.seat === 'you')`),
+    'a playable draw moves your turn on to its drew phase (onPhase makes Draw a Pass)');
+  await tapBoard(240, 525);
+}
+check(await until(`${aiTurns} >= 1 && ${eg}.turn?.id === 'you' && !${eg}.thinking && !${eg}.history.busy && !${eg}.table.busy`, 20000), 'and the turn goes round the computers and back');
+const theirsBeforeAi = await evaluate(`(() => { const st = ${eg}.history.steps[${eg}.history.steps.findIndex(${aiStep}) - 1]?.table.zones; return st ? st.westHand.length + st.eastHand.length : -1; })()`);
 // Undo on the Draw path: the computer's turn goes, and the Draw (and any Pass) were whole steps of their own.
 await evaluate(`__editor.viewport().session().undo()`);
-const drawUndone = await until(`${eg}.turn?.id === 'you' && ${aiTurns} === 0 && ${eg}.zones.theirs.size === ${theirsBeforeAi} && !${eg}.table.busy`, 6000);
+const drawUndone = await until(`${eg}.turn?.id === 'you' && ${aiTurns} === 0 && ${theirSize} === ${theirsBeforeAi} && !${eg}.table.busy`, 6000);
 if (!drawUndone) console.log('    after undo: ', await evaluate(eightsHistory));
-check(drawUndone, `after a Draw, Undo goes back past the computer's turn to yours: its hand ${theirsBeforeAi} again`);
+check(drawUndone, `after a Draw, Undo goes back past the computers' turns to yours: their hands ${theirsBeforeAi} again`);
+
+// A queen skips the next player; an ace turns the order round. One of each is put in your hand, of the suit to follow.
+const ce_special = async (rank) => {
+  await until(`${eg}.turn?.id === 'you' && !${eg}.thinking && !${eg}.table.busy && !${eg}.history.busy && !${eg}.state.choosing`, 20000);
+  const got = await evaluate(`(async () => { const g = ${eg};
+    const c = [...g.zones.stock.cards, ...g.zones.westHand.cards, ...g.zones.eastHand.cards].find((x) => x.card.rank === ${JSON.stringify(rank)});
+    await g.table.move([c], g.zones.mine, { instant: true });
+    g.state.suit = c.card.suit;
+    return { id: c.card.id, mark: g.record.events.length, direction: g.order.direction, round: g.order.round }; })()`);
+  await sleep(500);
+  const at = await evaluate(`(() => { const g = ${eg}; const c = g.zones.mine.cards.find((x) => x.card.id === ${JSON.stringify(got.id)});
+    return { x: c.x, y: c.y - 20, to: { x: g.zones.discard.stack.x, y: g.zones.discard.stack.y } }; })()`);
+  await dragBoard({ x: at.x, y: at.y }, at.to);
+  await until(`${eg}.zones.discard.topCard?.id === ${JSON.stringify(got.id)} && ${eg}.record.events.slice(${got.mark}).some((e) => e.type === 'turn')`, 6000);
+  const ev = await evaluate(`${eg}.record.events.slice(${got.mark}).filter((e) => e.type === 'turn' || e.type === 'record').map((e) => e.type === 'turn' ? 'turn:' + e.seat : e.name + ':' + (e.seat ?? e.direction))`);
+  return { ...got, ev, hud: await evaluate(`[...document.querySelectorAll('.felt-hud__text')].map((t) => t.textContent).find((t) => /[↻↺]/.test(t)) ?? ''`) };
+};
+const ce_q = await ce_special('Q');
+const ce_qSkipped = ce_q.direction === 1 ? 'west' : 'east';
+const ce_qNext = ce_q.direction === 1 ? 'east' : 'west';
+check(ce_q.ev[0] === `skip:${ce_qSkipped}` && ce_q.ev[1] === `turn:${ce_qNext}`, `a queen skips the next player: ${ce_qSkipped} skipped, ${ce_qNext}'s turn (${ce_q.ev.slice(0, 3).join(' → ')})`);
+const ce_ace = await ce_special('A');
+const ce_aDir = -ce_ace.direction;
+const ce_aNext = ce_aDir === 1 ? 'west' : 'east';
+check(ce_ace.ev[0] === `reverse:${ce_aDir}` && ce_ace.ev[1] === `turn:${ce_aNext}`, `an ace reverses: the other way round, ${ce_aNext}'s turn next (${ce_ace.ev.slice(0, 3).join(' → ')})`);
+check(ce_ace.hud.startsWith(ce_aDir === 1 ? '↻' : '↺'), `the screen shows the direction of play (${ce_ace.hud})`);
+check(await until(`${eg}.turn?.id === 'you' && !${eg}.thinking`, 20000) && await evaluate(`${eg}.order.round > 1 && [...document.querySelectorAll('.felt-hud__stat')].some((w) => /Round/.test(w.textContent) && +w.querySelector('.val').textContent === ${eg}.order.round)`),
+  `round after round: the screen counts them (${await evaluate(`${eg}.order.round`)})`);
+await sleep(400);
+await shot('13a-eights-reverse');
 await sleep(500);
 await tapBoard(240, 232);
 await sleep(400);

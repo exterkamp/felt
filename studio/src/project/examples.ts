@@ -257,17 +257,26 @@ export function klondike(): ProjectDoc {
       particleFrom(PARTICLE_PRESETS.find((p) => p.name === 'sparkle')!, [], newId('fx'))] };
 }
 
-const EIGHTS_SCRIPT = `// Crazy Eights: you against the computer. Match the top card of the
-// discard pile by suit or by rank; an eight goes on anything and names the
-// suit to follow. Can't go? Draw one. First to empty their hand wins.
+const EIGHTS_SCRIPT = `// Crazy Eights: you against two computers, West and East. Match the top
+// card of the discard pile by suit or by rank; an eight goes on anything and
+// names the suit to follow. A queen skips the next player; an ace turns the
+// direction of play round. Can't go? Draw one - and play it, or Pass. First
+// to empty their hand wins.
+//
+// The turn order is turns: turns.skip() for a queen, turns.reverse() for an
+// ace, turns.round on the screen. A turn has two phases (World Settings ›
+// Turns): play, and drew - you have drawn a card you could play, and the
+// Draw button is Pass.
 //
 // This is the scene's script: the deal and what everything shares. The
 // rest is on the objects - the discard pile (what a card played means),
-// the stock and the buttons (drawing, picking a suit), and the computer's
-// seat (how it plays). Select one and open its script.
+// the stock and the buttons (drawing, picking a suit), and the computers'
+// seats (how they play). Select one and open its script.
 
 const MARK = { spades: '♠', hearts: '♥', diamonds: '♦', clubs: '♣' };
 const face = (c) => c.card ?? c;
+/** A seat's hand: the zone it owns. */
+const handOf = (seat) => seat.zones[0];
 
 /** May this card go on the discard pile now? (The discard's accepts rule asks this too.) */
 function playable(card) {
@@ -276,10 +285,11 @@ function playable(card) {
   return !state.choosing && (!top || c.rank === '8' || c.suit === state.suit || c.rank === top.rank);
 }
 
-/** Tells the table which suit is wanted, and how many cards the computer has. */
+/** Tells the table which suit is wanted, and how many cards each computer has. */
 function show() {
   suitNow.text = state.suit ? \`Play \${MARK[state.suit]} \${state.suit} or \${discard.topCard?.rank ?? ''}\` : '';
-  theirCount.text = \`\${computer.title} · \${theirs.size} cards\`;
+  westCount.text = \`\${west.title} · \${westHand.size}\`;
+  eastCount.text = \`\${east.title} · \${eastHand.size}\`;
 }
 
 /** Shows or hides the four suit buttons, after an eight. */
@@ -297,13 +307,30 @@ function pickSuit(suit) {
   nextTurn();
 }
 
+/** The turn passes after a card is played: past the next player for a queen, the other way round for an ace. */
+function passAfter(card, at) {
+  if (card.rank === 'Q') {
+    const skipped = turns.next;
+    float(\`\${skipped.title} skipped!\`, handOf(skipped), 'loss');
+    record('skip', { seat: skipped.id });
+    turns.skip();
+    return;
+  }
+  if (card.rank === 'A') {
+    turns.reverse();
+    float(turns.direction === 1 ? 'Reverse! ↻' : 'Reverse! ↺', at, 'gain');
+    record('reverse', { direction: turns.direction });
+  }
+  nextTurn();
+}
+
 async function setup() {
   choosing(false);
   // Seven each, one at a time, starting with you.
   let n = 0;
   const landed = [];
   for (let i = 0; i < 7; i++) {
-    for (const hand of [mine, theirs]) landed.push(move(stock.top, hand, { delay: n++ * 50, duration: 260 }));
+    for (const hand of [mine, westHand, eastHand]) landed.push(move(stock.top, hand, { delay: n++ * 40, duration: 260 }));
   }
   await Promise.all(landed);
   // Turn up the first discard - not an eight.
@@ -314,10 +341,24 @@ async function setup() {
 }
 
 function onTurn(seat) {
-  // Each seat's own onTurn has said whose turn it is; this is for everyone.
-  state.drew = false;
+  // Each seat's own onTurn has said whose turn it is; this is for everyone. Every turn starts in its play phase.
   draw.text = 'Draw';
   draw.enabled = seat === you;
+}
+
+/** Drawn a card you could play: the Draw button is Pass. */
+function onPhase(phase, seat) {
+  if (seat === you && phase === 'drew') {
+    say('You drew one you can play: play a card, or Pass.');
+    draw.text = 'Pass';
+    draw.enabled = true;
+  }
+}
+
+/** A turn over with one card left: everyone is told. */
+function onTurnEnd(seat) {
+  const hand = handOf(seat);
+  if (hand.size === 1) float('Last card!', hand, 'gain');
 }
 
 /** Puts the discard pile (all but its top) back as the stock, when the stock runs out. */
@@ -337,17 +378,11 @@ async function drawFor(hand) {
 /** Draw (or, having drawn a card you could play, Pass) - from the Draw button or the stock. */
 async function drawForYou() {
   if (whoseTurn() !== you || state.choosing) return;
-  if (state.drew) { nextTurn(); return; }
-  state.drew = true;
+  if (turns.phase === 'drew') { nextTurn(); return; }
   draw.enabled = false;
   const card = await drawFor(mine);
-  if (card && playable(card)) {
-    say('You drew one you can play: play a card, or Pass.');
-    draw.text = 'Pass';
-    draw.enabled = true;
-  } else {
-    nextTurn();
-  }
+  if (card && playable(card)) turns.nextPhase();
+  else nextTurn();
 }
 
 function favouriteSuit(hand) {
@@ -370,23 +405,25 @@ function onWin() {
 `;
 
 const DISCARD_SCRIPT = `// The discard pile. Whatever lands here sets the suit to follow, and
-// passes the turn - unless it is an eight, whose player names a suit first.
+// passes the turn (passAfter: a queen skips, an ace reverses) - unless it is
+// an eight, whose player names a suit first.
 function onEnter({ cards, from, to }) {
   const card = cards[0];
+  const seat = from.owner;
   state.suit = card.suit;
-  if (theirs.empty) { lose(\`\${computer.title} went out first. Better luck next time!\`); return; }
   if (mine.empty) return; // isWon() sees it
+  if (from.empty) { lose(\`\${seat.title} went out first. Better luck next time!\`); return; }
   if (card.rank === '8') {
     float('Wild!', to, 'gain');
-    if (from === mine) {
+    if (seat === you) {
       choosing(true);
       say('An eight! Pick the suit to follow.');
       return;
     }
-    state.suit = favouriteSuit(theirs);
+    state.suit = favouriteSuit(from);
   }
   show();
-  nextTurn();
+  passAfter(card, to);
 }
 `;
 
@@ -397,39 +434,44 @@ function onTap() {
 }
 `;
 
-const COMPUTER_SCRIPT = `// The computer's brain: play something that isn't an eight if it can,
-// an eight if it must, else draw one - and play that, if it can.
+const COMPUTER_SCRIPT = `// A computer's brain - West's and East's alike: play something that isn't an
+// eight if it can (a queen or an ace first, to make trouble), an eight if it
+// must, else draw one - and play that, if it can.
 function onTurn() {
   say(\`\${self.title} is thinking…\`);
 }
 
 async function aiTurn() {
-  const hand = self.zones[0];
-  let card = hand.cards.find((c) => playable(c) && face(c).rank !== '8') ?? hand.cards.find(playable);
+  const hand = handOf(self);
+  const plain = hand.cards.filter((c) => playable(c) && face(c).rank !== '8');
+  let card = plain.find((c) => face(c).rank === 'Q' || face(c).rank === 'A') ?? plain[0] ?? hand.cards.find(playable);
   if (!card) {
     card = await drawFor(hand);
     await wait(300);
     if (!card || !playable(card)) { say(\`\${self.title} drew a card.\`); nextTurn(); return; }
   }
-  // The discard's onEnter passes the turn back.
+  // The discard's onEnter passes the turn on.
   await move(card, discard, { arc: 16, duration: 320 });
 }
 `;
 
-/** Crazy Eights, you against the computer: seats, a hidden hand, an AI, buttons, live labels, object scripts. */
+/** Crazy Eights, you against two computers: three seats, hidden hands, skips and reverses, turn phases, buttons, live labels. */
 export function crazyEights(): ProjectDoc {
   const now = Date.now();
   const pick = (suit: string, text: string, x: number) => ({
     id: newId('b'), name: `pick${suit[0].toUpperCase()}${suit.slice(1)}`, text, x, y: 470, width: 76, height: 34, color: '#f3e3b0',
     script: `function onPress() {\n  pickSuit('${suit}');\n}\n`,
   });
+  // A computer sits at a side of the table, its cards fanned down that edge and pointing at the middle.
+  const computerHand = (id: string, owner: string, x: number, rotation: number) => zone({ id, kind: 'hand', x, y: 330, facing: 'up', drag: 'none', rotation,
+    step: 7, maxSpread: 48, radius: 320, owner, hidden: true });
   const scene: SceneDoc = {
     id: newId('s'),
     name: 'Table',
     board: { width: 480, height: 720, background: '#1d3f5e' },
     zones: [
-      zone({ id: 'theirs', kind: 'hand', x: 240, y: 95, facing: 'up', drag: 'none', rotation: 180, step: 8, maxSpread: 70, radius: 320,
-        owner: 'computer', hidden: true }),
+      computerHand('westHand', 'west', 36, 90),
+      computerHand('eastHand', 'east', 444, -90),
       zone({ id: 'stock', kind: 'pile', x: 180, y: 330, facing: 'down', drag: 'none', label: 'Stock', script: STOCK_EIGHTS_SCRIPT }),
       zone({ id: 'discard', kind: 'pile', x: 300, y: 330, facing: 'up', drag: 'none', accepts: 'cards.length === 1 && playable(cards[0])',
         script: DISCARD_SCRIPT }),
@@ -437,20 +479,24 @@ export function crazyEights(): ProjectDoc {
     ],
     labels: [
       mark({ kind: 'shape', shape: 'ellipse', x: 240, y: 330, width: 300, height: 170, stroke: 2, color: '#2c5578' }),
-      mark({ name: 'theirCount', x: 240, y: 200, text: 'Computer', size: 12, color: '#e0a36b' }),
+      mark({ name: 'westCount', x: 52, y: 128, text: 'West', size: 12, color: '#e0a36b' }),
+      mark({ name: 'eastCount', x: 428, y: 128, text: 'East', size: 12, color: '#c9a0e8' }),
       mark({ name: 'suitNow', x: 240, y: 410, text: '', size: 14, color: '#f3e3b0' }),
       mark({ x: 240, y: 232, text: 'CRAZY EIGHTS', size: 13, color: '#3d6a8f', spacing: 0.2 }),
     ],
     hudLayout: 'around' as const,
     wonPage: '',
-    // You start; the screen is always yours - the computer's hand stays hidden from you, whoever's turn it is.
-    firstSeat: 'you', phases: [],
+    // You start, then West (on the left), then East (on the right) - clockwise round the table, as dealt. The screen is always
+    // yours: the computers' hands stay hidden from you, whoever's turn it is.
+    firstSeat: 'you',
+    phases: ['play', 'drew'],
     viewer: 'you',
     links: [],
     mirror: { option: '', value: '' },
     hud: [
       widget({ name: 'stockLeft', kind: 'stat', style: 'stat', accent: '#9cc7ff', dock: 'top-left', text: 'Stock', value: '{stock.size}' }),
-      widget({ name: 'turnNow', kind: 'text', style: 'note', dock: 'top-right', text: '{whoseTurn()?.title ?? \'\'}' }),
+      widget({ name: 'roundNow', kind: 'stat', style: 'stat', accent: '#f3e3b0', dock: 'top-left', text: 'Round', value: '{turns.round}' }),
+      widget({ name: 'turnNow', kind: 'text', style: 'note', dock: 'top-right', text: '{turns.direction === 1 ? \'↻\' : \'↺\'} {whoseTurn()?.title ?? \'\'}' }),
     ],
     buttons: [
       {
@@ -461,12 +507,18 @@ export function crazyEights(): ProjectDoc {
     ],
     seats: [
       { id: 'you', title: 'You', kind: 'human', color: '#4f9dde', script: "function onTurn() {\n  say('Your turn: drag a card onto the pile, or Draw.');\n}\n" },
-      { id: 'computer', title: 'Computer', kind: 'ai', color: '#e0874a', script: COMPUTER_SCRIPT },
+      { id: 'west', title: 'West', kind: 'ai', color: '#e0874a', script: COMPUTER_SCRIPT },
+      { id: 'east', title: 'East', kind: 'ai', color: '#b07fd8', script: COMPUTER_SCRIPT },
     ],
     decks: [{ ...newDeck(), startsIn: 'stock', back: '#1f3f7a' }],
     script: EIGHTS_SCRIPT,
   };
-  return { format: PROJECT_FORMAT, id: newId('p'), name: 'Crazy Eights', created: now, updated: now, start: scene.id, scenes: [scene], pages: [], startPage: '', flow: {}, build: newBuild('Crazy Eights'), theme: feltTheme(), options: [], particles: [], stats: [] };
+  const stats = [
+    { id: newId('st'), name: 'skips', title: 'Players skipped', event: 'record:skip', measure: 'count' as const, field: '', where: { field: '', value: '' } },
+    { id: newId('st'), name: 'reverses', title: 'Reverses', event: 'record:reverse', measure: 'count' as const, field: '', where: { field: '', value: '' } },
+    { id: newId('st'), name: 'rounds', title: 'Rounds', event: 'round', measure: 'max' as const, field: 'round', where: { field: '', value: '' } },
+  ];
+  return { format: PROJECT_FORMAT, id: newId('p'), name: 'Crazy Eights', created: now, updated: now, start: scene.id, scenes: [scene], pages: [], startPage: '', flow: {}, build: newBuild('Crazy Eights'), theme: feltTheme(), options: [], particles: [], stats };
 }
 
 const BLACKJACK_SCRIPT = `// Blackjack against the dealer, from a six-pack shoe: three red-backed
@@ -926,7 +978,7 @@ export const EXAMPLES: { id: string; name: string; blurb: string; make: () => Pr
   { id: 'klondike', name: 'Klondike', blurb: 'Classic solitaire: 13 zones, their rules, and a 60-line script.', make: klondike },
   {
     id: 'crazy-eights', name: 'Crazy Eights',
-    blurb: 'You against the computer: two seats, a hidden hand, an AI turn, buttons and live labels.', make: crazyEights,
+    blurb: 'You against two computers: queens skip, aces reverse, a turn that draws then plays - seats, hidden hands, turn phases.', make: crazyEights,
   },
   {
     id: 'go-fish', name: 'Go Fish',

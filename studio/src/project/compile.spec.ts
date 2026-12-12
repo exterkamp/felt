@@ -210,7 +210,7 @@ describe('the scene model', () => {
     if (!compiled.ok) return;
     const ran = compiled.scene.run({ ...cardHelpers }, {});
     expect(Object.keys(ran.hooks).filter((k) => ran.hooks[k as keyof typeof ran.hooks]))
-      .toEqual(['setup', 'onMove', 'isWon', 'onWin', 'onTurn']);
+      .toEqual(['setup', 'onMove', 'isWon', 'onWin', 'onTurn', 'onTurnEnd', 'onPhase']);
   });
 });
 
