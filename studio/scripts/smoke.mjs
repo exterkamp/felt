@@ -1,0 +1,1115 @@
+// The studio in a real browser: headless Chrome with SwiftShader (WebGL2
+// without a GPU), driven over CDP. It goes the way a person would - menu,
+// an example, the editor, play, a whole game won, a new project from
+// nothing - and saves a screenshot at every stop.
+//
+//   devrun up --name felt-studio --port-env PORT -- studio/scripts/serve.sh
+//   node studio/scripts/smoke.mjs --host=$(devrun url felt-studio) [--shots=dir]
+import { execFileSync, spawn } from 'node:child_process';
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+
+const arg = (name, fallback) => process.argv.find((a) => a.startsWith(`--${name}=`))?.slice(name.length + 3) ?? fallback;
+const host = arg('host', 'http://localhost:4392').replace(/\/$/, '');
+const shots = arg('shots', join(tmpdir(), 'felt-studio-shots'));
+mkdirSync(shots, { recursive: true });
+const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
+
+const port = 9000 + Math.floor(Math.random() * 900);
+const profile = mkdtempSync(join(tmpdir(), 'felt-studio-smoke-'));
+// --chrome=<path>: a newer browser than the system's (which is Chrome 100: no container queries).
+const chrome = spawn(arg('chrome', 'google-chrome'), [
+  '--headless=new', '--no-sandbox', '--hide-scrollbars',
+  '--use-angle=swiftshader', '--enable-unsafe-swiftshader', '--ignore-gpu-blocklist',
+  '--window-size=1280,800', `--remote-debugging-port=${port}`, `--user-data-dir=${profile}`, 'about:blank',
+], { stdio: 'ignore', detached: true });
+
+let failures = 0;
+const check = (ok, what) => {
+  console.log(`${ok ? '  ok  ' : '  FAIL'} ${what}`);
+  if (!ok) failures++;
+};
+const done = (code) => {
+  try { process.kill(-chrome.pid, 'SIGKILL'); } catch {}
+  try { rmSync(profile, { recursive: true, force: true }); } catch {}
+  process.exit(code);
+};
+process.on('uncaughtException', (error) => { console.error(error); done(1); });
+
+let page;
+for (let i = 0; i < 40 && !page; i++) {
+  try { page = (await (await fetch(`http://localhost:${port}/json/list`)).json()).find((t) => t.type === 'page'); } catch { await sleep(400); }
+}
+const socket = new WebSocket(page.webSocketDebuggerUrl);
+await new Promise((r) => socket.addEventListener('open', r));
+let id = 1;
+const pending = new Map();
+const errors = [];
+socket.addEventListener('message', (e) => {
+  const m = JSON.parse(e.data);
+  if (pending.has(m.id)) { pending.get(m.id)(m); pending.delete(m.id); return; }
+  if (m.method === 'Runtime.exceptionThrown') errors.push((m.params.exceptionDetails.exception?.description ?? m.params.exceptionDetails.text).split('\n')[0]);
+  if (m.method === 'Runtime.consoleAPICalled' && m.params.type === 'error') errors.push(m.params.args.map((a) => a.value ?? a.description).join(' '));
+});
+const send = (method, params = {}) => new Promise((r) => { pending.set(id, r); socket.send(JSON.stringify({ id: id++, method, params })); });
+const evaluate = async (expression) => {
+  const reply = await send('Runtime.evaluate', { expression, returnByValue: true, awaitPromise: true });
+  if (reply.result?.exceptionDetails) throw new Error(`in page: ${reply.result.exceptionDetails.exception?.description ?? 'error'}`);
+  return reply.result?.result?.value;
+};
+const until = async (expression, ms = 20000) => {
+  const deadline = Date.now() + ms;
+  while (Date.now() < deadline) {
+    try { if (await evaluate(expression)) return true; } catch {}
+    await sleep(200);
+  }
+  return false;
+};
+const shot = async (name) => {
+  const { result } = await send('Page.captureScreenshot', { format: 'png' });
+  writeFileSync(join(shots, `${name}.png`), Buffer.from(result.data, 'base64'));
+};
+const viewport = (width, height, mobile = false) =>
+  send('Emulation.setDeviceMetricsOverride', { width, height, deviceScaleFactor: mobile ? 2 : 1, mobile });
+/** Clicks the first button (or link) whose text contains `text`. */
+const clickText = (text, selector = 'button, a') => evaluate(`(() => {
+  const el = [...document.querySelectorAll(${JSON.stringify(selector)})].find((b) => b.textContent.includes(${JSON.stringify(text)}));
+  if (!el) return false; el.click(); return true; })()`);
+const mouse = async (type, x, y) => send('Input.dispatchMouseEvent', { type, x, y, button: 'left', buttons: type === 'mouseReleased' ? 0 : 1, clickCount: 1 });
+/** Where a board point is on the page. */
+const onPage = (bx, by) => evaluate(`(() => { const c = document.querySelector('.felt-stage canvas').getBoundingClientRect();
+  const b = window.__editor?.viewport()?.board ?? window.__play.board;
+  return { x: c.left + ${bx} / b.width * c.width, y: c.top + ${by} / b.height * c.height }; })()`);
+const tapBoard = async (bx, by) => {
+  const at = await onPage(bx, by);
+  await mouse('mouseMoved', at.x, at.y);
+  await mouse('mousePressed', at.x, at.y);
+  await sleep(40);
+  await mouse('mouseReleased', at.x, at.y);
+};
+const dragBoard = async (from, to) => {
+  const a = await onPage(from.x, from.y);
+  const b = await onPage(to.x, to.y);
+  await mouse('mouseMoved', a.x, a.y);
+  await mouse('mousePressed', a.x, a.y);
+  for (let i = 1; i <= 12; i++) { await send('Input.dispatchMouseEvent', { type: 'mouseMoved', x: a.x + (b.x - a.x) * i / 12, y: a.y + (b.y - a.y) * i / 12, button: 'left', buttons: 1 }); await sleep(16); }
+  // Held still a moment before letting go, as a person setting a card down does: a drop, not a flick.
+  for (let i = 0; i < 6; i++) { await send('Input.dispatchMouseEvent', { type: 'mouseMoved', x: b.x, y: b.y, button: 'left', buttons: 1 }); await sleep(25); }
+  await mouse('mouseReleased', b.x, b.y);
+};
+/** A flick: a quick short throw from a card, let go still moving - by (dx, dy) board units over a few frames. */
+const flickBoard = async (from, by) => {
+  const a = await onPage(from.x, from.y);
+  const b = await onPage(from.x + by.x, from.y + by.y);
+  await mouse('mouseMoved', a.x, a.y);
+  await mouse('mousePressed', a.x, a.y);
+  // One move a frame, as a finger's come: a quick throw the board can measure.
+  for (let i = 1; i <= 4; i++) { await send('Input.dispatchMouseEvent', { type: 'mouseMoved', x: a.x + (b.x - a.x) * i / 4, y: a.y + (b.y - a.y) * i / 4, button: 'left', buttons: 1 }); await sleep(17); }
+  await mouse('mouseReleased', b.x, b.y);
+};
+
+const pageHelpers = `window.hudButton = (text) => [...document.querySelectorAll('.felt-hud:not(.felt-page) .felt-hud__button')].find((b) => b.textContent.trim() === text);
+  window.pageButton = (text) => [...document.querySelectorAll('.felt-page:not([hidden]) .felt-hud__button')].find((b) => b.textContent.trim() === text);`;
+await send('Runtime.enable');
+await send('Page.enable');
+await viewport(1280, 800);
+console.log(`smoking ${host}  (screenshots in ${shots})`);
+
+// --- the main menu ------------------------------------------------------------
+console.log('\nmenu');
+await send('Page.navigate', { url: `${host}/` });
+check(await until(`!!document.querySelector('app-menu-page h1')`), 'the main menu comes up');
+check(await until(`document.querySelectorAll('app-menu-page .tile').length > 0`), 'the project browser shows tiles');
+await sleep(1500);
+await shot('01-menu');
+check(await evaluate(`document.title`) === 'felt studio', 'the page is titled felt studio');
+
+// --- an example, in the editor ------------------------------------------------
+console.log('\neditor, with Klondike');
+check(await clickText('Make a Copy'), 'Klondike can be copied from the Card Games templates');
+check(await until(`location.pathname.startsWith('/edit/') && !!window.__editor?.viewport()?.board`), 'which opens it in the editor');
+await sleep(1500);
+const zones = await evaluate(`__editor.store.scene().zones.map((z) => z.id + 'x' + z.repeat).join(' ')`);
+check(zones === 'stockx1 wastex1 foundationx4 columnx7', `its scene has stock, waste, 4 foundations, 7 columns (${zones})`);
+const handles = await evaluate(`document.querySelectorAll('.handle').length`);
+const things = await evaluate(`(() => { const s = __editor.store.scene(); return s.zones.reduce((n, z) => n + z.repeat, 0) + s.labels.length + s.buttons.length; })()`);
+check(handles === things && things === 15, `a handle over every zone and label (${handles})`);
+await shot('02-editor-klondike');
+const sideways = `document.documentElement.scrollWidth - document.documentElement.clientWidth`;
+check(await evaluate(sideways) === 0, `the editor fits the window: no sideways scroll at 1280 (${await evaluate(sideways)}px over)`);
+
+// Select the columns by their handle, as a person would.
+const colHandle = await evaluate(`(() => { const r = [...document.querySelectorAll('.handle')].find((h) => h.textContent.includes('column')).getBoundingClientRect();
+  return { x: r.left + r.width / 2, y: r.top + r.height / 2 }; })()`);
+await mouse('mouseMoved', colHandle.x, colHandle.y);
+await mouse('mousePressed', colHandle.x, colHandle.y);
+await mouse('mouseReleased', colHandle.x, colHandle.y);
+check(await until(`__editor.store.selection()?.id === 'column' && !!document.querySelector('#rule-accepts')`), 'tapping a handle selects the zone and opens its rules');
+check((await evaluate(`document.querySelector('#rule-accepts').value`)).includes('rank(cards[0]) === 13'), 'the inspector shows the column\'s accepts rule');
+await shot('03-inspect-column');
+
+// Drag the stock somewhere else, then undo it.
+const stockAt = await evaluate(`(() => { const z = __editor.store.scene().zones[0]; return { x: z.x, y: z.y }; })()`);
+const stockHandle = await evaluate(`(() => { const r = [...document.querySelectorAll('.handle')].find((h) => h.textContent.trim().split(' ')[0] === 'stock').getBoundingClientRect();
+  return { x: r.left + r.width / 2, y: r.top + r.height / 2 }; })()`);
+await mouse('mouseMoved', stockHandle.x, stockHandle.y);
+await mouse('mousePressed', stockHandle.x, stockHandle.y);
+for (let i = 1; i <= 8; i++) { await send('Input.dispatchMouseEvent', { type: 'mouseMoved', x: stockHandle.x + i * 5, y: stockHandle.y + i * 10, button: 'left', buttons: 1 }); await sleep(16); }
+await mouse('mouseReleased', stockHandle.x + 40, stockHandle.y + 80);
+const moved = await evaluate(`(() => { const z = __editor.store.scene().zones[0]; return { x: z.x, y: z.y }; })()`);
+check(moved.y > stockAt.y + 20, `dragging the stock's handle moves it (${stockAt.y} -> ${moved.y})`);
+await evaluate(`document.body.focus()`);
+await send('Input.dispatchKeyEvent', { type: 'keyDown', key: 'z', code: 'KeyZ', modifiers: 2, windowsVirtualKeyCode: 90 });
+await send('Input.dispatchKeyEvent', { type: 'keyUp', key: 'z', code: 'KeyZ', modifiers: 2, windowsVirtualKeyCode: 90 });
+check(await until(`__editor.store.scene().zones[0].y === ${stockAt.y}`, 3000), 'ctrl+z puts it back');
+
+// Pages: the game's menus, edited over the viewport.
+const pageCount = await evaluate(`__editor.store.project().pages.length`);
+check(pageCount === 6, `Klondike has six pages: main menu, rules, settings, statistics, pause, won (${pageCount})`);
+await evaluate(`[...document.querySelectorAll('app-outliner-panel [role=option]')].find((r) => r.textContent.includes('paused')).click()`);
+check(await until(`__editor.store.page()?.name === 'paused' && !!document.querySelector('.felt-page.edit:not([hidden])') && !!document.querySelector('app-page-details')
+  && document.querySelector('.handles').classList.contains('off')`, 3000), 'a page in the Outliner opens over the viewport to edit, its details shown, the table\'s handles put away');
+// The Screen group's Button (the Table group has one too, for the felt).
+await evaluate(`[...document.querySelectorAll('app-outliner-panel .tile')].filter((t) => t.textContent.includes('Button')).pop().click()`);
+check(await until(`__editor.store.widget()?.dock === 'center' && __editor.store.page()?.widgets.some((w) => w.id === __editor.store.widget().id)`, 3000),
+  'Place › Button, while a page is open, puts the button on the page');
+check(await until(`[...document.querySelectorAll('#u-action option')].some((o) => o.textContent.includes('Close this page'))`, 3000), 'a page\'s button can close its page, with no script');
+await evaluate(`(() => { const s = document.querySelector('#u-action'); s.value = 'scene:' + __editor.store.scene().id; s.dispatchEvent(new Event('change', { bubbles: true })); })()`);
+check(await until(`__editor.store.widget()?.action === 'scene:' + __editor.store.scene().id`, 2000), 'or another, naming where it goes: Play Table');
+await sleep(400);
+await shot('02b-edit-page');
+await evaluate(`__editor.store.removeSelected()`);
+await evaluate(`__editor.store.editPage(null)`);
+check(await until(`!document.querySelector('.felt-page.edit') && !document.querySelector('.handles').classList.contains('off')`, 3000), 'back to the scene: the page is put away');
+
+// The flow: pages and scenes as a graph, linked by dragging.
+await clickText('Flow', '.docs button');
+check(await until(`document.querySelectorAll('app-flow-panel .node').length === 8 && document.querySelectorAll('app-flow-panel path.edge').length === 13`, 3000),
+  'the Flow tab draws Klondike\'s flow: start, six pages, the table; thirteen links');
+await sleep(400);
+await shot('02c-flow');
+const centre = (sel) => evaluate(`(() => { const r = document.querySelector(${JSON.stringify(sel)}).getBoundingClientRect(); return { x: r.x + r.width / 2, y: r.y + r.height / 2 }; })()`);
+const dragScreen = async (a, b) => {
+  await mouse('mouseMoved', a.x, a.y);
+  await mouse('mousePressed', a.x, a.y);
+  for (let i = 1; i <= 10; i++) { await send('Input.dispatchMouseEvent', { type: 'mouseMoved', x: a.x + (b.x - a.x) * i / 10, y: a.y + (b.y - a.y) * i / 10, button: 'left', buttons: 1 }); await sleep(16); }
+  await mouse('mouseReleased', b.x, b.y);
+};
+const tableId = await evaluate(`__editor.store.scene().id`);
+const rulesId = await evaluate(`__editor.store.project().pages.find((p) => p.name === 'rules').id`);
+const wonBefore = await evaluate(`__editor.store.scene().wonPage`);
+await dragScreen(await centre(`[data-node="${tableId}"] .row:nth-of-type(2) .port`), await centre(`[data-node="${rulesId}"] .head`));
+check(await until(`__editor.store.scene().wonPage === ${JSON.stringify(rulesId)}`, 3000), 'dragging the table\'s "When won" port onto the rules page links them: the rules show on a win');
+await evaluate(`document.querySelector('app-flow-panel path.edge.k-won').parentElement.querySelector('.hit').dispatchEvent(new PointerEvent('pointerdown', { bubbles: true }))`);
+await send('Input.dispatchKeyEvent', { type: 'keyDown', key: 'Delete', code: 'Delete', windowsVirtualKeyCode: 46 });
+await send('Input.dispatchKeyEvent', { type: 'keyUp', key: 'Delete', code: 'Delete', windowsVirtualKeyCode: 46 });
+check(await until(`__editor.store.scene().wonPage === ''`, 3000), 'a selected link goes with Delete: the win shows the banner again');
+// Dropped on empty space, a link makes a new page there.
+const pagesBefore = await evaluate(`__editor.store.project().pages.length`);
+const canvasBox = await evaluate(`(() => { const r = document.querySelector('app-flow-panel .canvas').getBoundingClientRect(); return { x: r.x, y: r.y, w: r.width, h: r.height }; })()`);
+await dragScreen(await centre(`[data-node="${tableId}"] .row:nth-of-type(2) .port`), { x: canvasBox.x + canvasBox.w - 40, y: canvasBox.y + canvasBox.h - 40 });
+check(await until(`__editor.store.project().pages.length === ${pagesBefore + 1} && __editor.store.scene().wonPage === __editor.store.project().pages.at(-1).id`, 3000),
+  'dropped on empty space, a link makes a new page there, linked');
+await sleep(300);
+await shot('02d-flow-new-page');
+for (let i = 0; i < 3; i++) await evaluate(`__editor.store.undo()`);
+check(await until(`__editor.store.project().pages.length === ${pagesBefore} && __editor.store.scene().wonPage === ${JSON.stringify(wonBefore)}`, 3000), 'undo takes it all back');
+await clickText('Viewport', '.docs button');
+
+// --- playing it in place ------------------------------------------------------
+// --- exported: the game on its own ------------------------------------------------
+console.log('\nexporting Klondike');
+const editorUrl = await evaluate('location.href');
+await evaluate('__editor.store.saveNow()');
+const exportDir = mkdtempSync(join(tmpdir(), 'felt-export-'));
+await send('Browser.setDownloadBehavior', { behavior: 'allow', downloadPath: exportDir, eventsEnabled: true });
+await clickText('Build', '.drawer.right .tab');
+check(await until(`!!document.querySelector('app-build-panel') && !document.querySelector('app-build-panel .error')`, 3000), 'the Build tab: nothing stops an export');
+const waitFor = async (file, ms = 20000) => { const end = Date.now() + ms; while (Date.now() < end) { if (existsSync(join(exportDir, file))) { await sleep(300); return true; } await sleep(200); } return false; };
+await clickText('Export Web Build', 'app-build-panel button');
+check(await waitFor('klondike-web.zip'), 'Export Web Build downloads klondike-web.zip');
+// Unzipped by Python's zipfile - another's reading of the zip than ours.
+const site = join(exportDir, 'site', 'games');
+mkdirSync(site, { recursive: true });
+execFileSync('python3', ['-m', 'zipfile', '-e', join(exportDir, 'klondike-web.zip'), site]);
+const web = join(site, 'klondike-web');
+const listed = readdirSync(web).sort().join(' ');
+check(listed === 'README.md cards fonts game.js index.html player.js start.js', `it unzips to a site: ${listed}`);
+check(readdirSync(join(web, 'cards', 'art')).join() === 'casino', 'with only the art its deck uses (casino)');
+check(!/new Function|eval\(/.test(readFileSync(join(web, 'game.js'), 'utf8')), 'its scripts are written as code: no eval');
+// Served from a plain static server, under a path - as a host would.
+const sitePort = 9500 + Math.floor(Math.random() * 400);
+const server = spawn('python3', ['-m', 'http.server', String(sitePort), '--bind', '127.0.0.1'], { cwd: join(exportDir, 'site'), stdio: 'ignore' });
+process.on('exit', () => server.kill());
+await sleep(800);
+const failed = [];
+await send('Network.enable');
+socket.addEventListener('message', (e) => {
+  const m = JSON.parse(e.data);
+  if (m.method === 'Network.responseReceived' && m.params.response.status >= 400) failed.push(`${m.params.response.status} ${m.params.response.url}`);
+  if (m.method === 'Network.loadingFailed' && !m.params.canceled) failed.push(`failed ${m.params.errorText}`);
+});
+const errorsBefore = errors.length;
+await send('Page.navigate', { url: `http://127.0.0.1:${sitePort}/games/klondike-web/index.html` });
+check(await until(`!!window.__felt && document.title === 'Klondike'`, 15000), 'the exported game opens, at a path on a plain host: "Klondike"');
+check(await until(`[...document.querySelectorAll('.felt-page')].some((p) => !p.hidden && p.textContent.includes('KLONDIKE'))`, 8000), 'on its main menu');
+check(await evaluate(`![...document.querySelectorAll('.felt-hud__w')].some((w) => /[{}]/.test(w.textContent))`), 'its screen shows values, never a template\'s {braces}');
+await sleep(800);
+await shot('17-exported-menu');
+// Watched from the moment the deal starts: are the cards drawn then, and still on their way? (A deal run
+// while the art is still being painted plays unseen: the cards appear already dealt.)
+await evaluate(`(() => { window.__dealSeen = null; const t = setInterval(() => { const g = window.__felt?.session?.game;
+  if (!g || !g.zones?.column?.some((c) => c.size > 0)) return; clearInterval(t);
+  // A move puts cards in their zone at once and flies them there: so the last column's top card, still in flight.
+  const col = g.zones.column[6]; const top = col.top; const at = col.places(col.size)[col.size - 1];
+  window.__dealSeen = { drawn: g.table.cards.every((c) => c.revealed), busy: g.table.busy, away: Math.round(Math.hypot(top.x - at.x, top.y - at.y)) }; }, 5); })()`);
+await evaluate(`[...document.querySelectorAll('.felt-page:not([hidden]) .felt-hud__button')].find((b) => b.textContent.trim() === 'Play').click()`);
+check(await until(`window.__felt.session.game.table.zone('column-6')?.size === 7 && !window.__felt.session.game.table.busy`, 15000), 'Play deals: seven cards in the last column');
+const seen = await evaluate(`window.__dealSeen`);
+check(seen?.drawn === true && seen.busy && seen.away > 50, `the deal is seen: every card drawn as it starts, the cards flying from the stock (${JSON.stringify(seen)})`);
+await sleep(1200);
+await shot('18-exported-play');
+check(await evaluate(`getComputedStyle(document.body).backgroundColor === 'rgb(19, 70, 58)' && getComputedStyle(document.querySelector('#stage canvas')).boxShadow === 'none'`),
+  'on a wide screen the felt runs to the edges: the page is the table\'s felt (#13463a), the table unshadowed');
+const stats = await evaluate(`[...document.querySelectorAll('.felt-hud:not(.felt-page) .felt-hud__stat .cap')].map((c) => c.textContent).join()`);
+check(stats === 'Moves,Home,Passes', `its screen is there: ${stats}`);
+check(failed.length === 0, `every file it asked for was there${failed.length ? `:\n    ${failed.join('\n    ')}` : ''}`);
+// On a phone: the whole board on the screen, nothing off its edge.
+await viewport(412, 915, true);
+await sleep(1200);
+const fit = await evaluate(`(() => { const r = (el) => el.getBoundingClientRect(); const c = r(document.querySelector('#stage canvas'));
+  const buttons = [...document.querySelectorAll('.felt-hud:not(.felt-page) .felt-hud__w')].map((w) => r(w));
+  return { inner: innerWidth, left: Math.round(c.left), right: Math.round(c.right), hudRight: Math.round(Math.max(...buttons.map((b) => b.right))) }; })()`);
+check(fit.left >= 0 && fit.right <= fit.inner && fit.hudRight <= fit.inner, `on a phone (412 wide) the board and its screen fit: ${JSON.stringify(fit)}`);
+await shot('18b-exported-phone');
+// A message coming or going - the tip after the first move - moves nothing.
+const boardAt = `(() => { const c = document.querySelector('#stage canvas').getBoundingClientRect(); return [Math.round(c.left), Math.round(c.top), Math.round(c.width), Math.round(c.height)].join(); })()`;
+const statusBefore = await evaluate(`document.getElementById('status').textContent`);
+const boardBefore = await evaluate(boardAt);
+const stockOnPage = await evaluate(`(() => { const c = document.querySelector('#stage canvas').getBoundingClientRect(); const b = window.__felt.board;
+  const s = window.__felt.session.game.zones.stock.stack; return { x: c.left + s.x / b.width * c.width, y: c.top + s.y / b.height * c.height }; })()`);
+await mouse('mouseMoved', stockOnPage.x, stockOnPage.y);
+await mouse('mousePressed', stockOnPage.x, stockOnPage.y);
+await sleep(40);
+await mouse('mouseReleased', stockOnPage.x, stockOnPage.y);
+await sleep(1000);
+const statusAfter = await evaluate(`document.getElementById('status').textContent`);
+check(statusBefore !== statusAfter && await evaluate(boardAt) === boardBefore,
+  `the status line changing ("${statusBefore.slice(0, 20)}…" to "${statusAfter}") moves nothing: the board stays at ${boardBefore}`);
+await viewport(1280, 800);
+check(errors.length === errorsBefore, `no errors (a strict content security policy, no eval)${errors.length > errorsBefore ? `:\n    ${errors.slice(errorsBefore).join('\n    ')}` : ''}`);
+await send('Network.disable');
+server.kill();
+// And as a desktop app.
+await send('Page.navigate', { url: editorUrl });
+await until(`!!window.__editor?.viewport()?.board`, 15000);
+await clickText('Build', '.drawer.right .tab');
+await until(`!!document.querySelector('app-build-panel')`, 3000);
+await clickText('Export Desktop App', 'app-build-panel button');
+check(await waitFor('klondike-desktop.zip'), 'Export Desktop App downloads klondike-desktop.zip');
+execFileSync('python3', ['-m', 'zipfile', '-e', join(exportDir, 'klondike-desktop.zip'), exportDir]);
+const desk = join(exportDir, 'klondike-desktop');
+check(readdirSync(desk).sort().join(' ') === 'README.md game main.js package.json' && existsSync(join(desk, 'game', 'index.html')),
+  'it unzips to an Electron app: package.json, main.js, the game');
+execFileSync(process.execPath, ['--check', join(desk, 'main.js')]);
+check(JSON.parse(readFileSync(join(desk, 'package.json'), 'utf8')).devDependencies.electron === '45.4.1', 'its main process parses; Electron pinned to 45.4.1');
+console.log(`    (exports kept in ${exportDir})`);
+await clickText('Viewport', '.docs button');
+
+// --- form factors: the game on every screen ------------------------------------
+console.log('\nDevices: the game on every screen');
+await evaluate(`localStorage.removeItem('felt-studio-devices')`);
+await clickText('Devices', '.docs button');
+const framesReady = (n) => `[...document.querySelectorAll('iframe.device-frame')].length === ${n}
+  && [...document.querySelectorAll('iframe.device-frame')].every((f) => !!f.contentWindow?.__felt && !!f.contentDocument.querySelector('.felt-page:not([hidden])'))`;
+check(await until(framesReady(4), 20000), 'the Devices tab plays the game on four screens: phone, phone landscape, tablet, laptop - each on its main menu');
+await sleep(800);
+await clickText('Check Layouts');
+const verdicts = () => evaluate(`Object.fromEntries([...document.querySelectorAll('figure.device')].map((f) => [f.querySelector('.name').textContent + ' ' + f.querySelector('.size').textContent,
+  [...f.querySelectorAll('.found li')].map((l) => l.textContent).join(' | ')]))`);
+await sleep(300);
+const v = await verdicts();
+check(v['Phone 390×844'].startsWith('Fits') && v['Tablet 820×1180'].startsWith('Fits') && v['Laptop 1366×768'].startsWith('Fits'), 'Check Layouts: the phone, tablet and laptop fit');
+check(/Cards are 2\dpx wide/.test(v['Phone landscape 844×390']), `and finds Klondike's cards too small on a phone turned sideways: "${v['Phone landscape 844×390']}"`);
+await shot('20-devices');
+// Turned: the phone, the other way up.
+await evaluate(`document.querySelector('figure.device button[aria-label="Turn the Phone"]').click()`);
+check(await until(`[...document.querySelectorAll('figure.device .size')].map((x) => x.textContent).join() === '844×390,844×390,820×1180,1366×768'`, 3000), 'a device turns: the phone is 844×390 now');
+await evaluate(`document.querySelector('figure.device button[aria-label="Turn the Phone"]').click()`);
+// Added and taken away.
+await evaluate(`(() => { const s = document.querySelector('#dev-add'); s.value = 'phone-small'; s.dispatchEvent(new Event('change', { bubbles: true })); })()`);
+check(await until(framesReady(5), 15000), 'a small phone added: five screens');
+await evaluate(`document.querySelector('figure.device button[aria-label="Remove the Small phone"]').click()`);
+check(await until(framesReady(4), 15000), 'and removed');
+// Edited: the previews reload by themselves.
+await evaluate(`__editor.store.updateBuild({ title: 'Klondike Preview' }, true)`);
+check(await until(`[...document.querySelectorAll('iframe.device-frame')].every((f) => f.contentDocument?.title === 'Klondike Preview')`, 10000), 'an edit reloads every preview by itself');
+await evaluate(`__editor.store.undo()`);
+await clickText('Viewport', '.docs button');
+
+console.log('\nUI Design: the theme and its styles');
+await clickText('UI Design', '.docs button');
+check(await until(`document.querySelectorAll('app-ui-design-panel .list .row:not(.theme)').length === 12`, 5000),
+  'the UI Design tab lists the theme\'s twelve styles: three buttons, a stat, three texts - and the effects: two floats, two banners, a glow');
+const styleList = await evaluate(`[...document.querySelectorAll('app-ui-design-panel .list .row:not(.theme)')].map((r) => r.querySelector('.name').textContent + ':' + r.querySelector('.count').textContent).join(' ')`);
+check(/^Primary:[1-9]\d* Secondary:[1-9]\d* Compact:2 Stat:[1-9]\d* Title:[1-9]\d* Body:[1-9]\d* Note:[1-9]\d* Gain:1 Loss:1 Call-out:0 Notice:1 Flash:1$/.test(styleList), `with how many widgets use each (${styleList})`);
+await evaluate(`[...document.querySelectorAll('app-ui-design-panel .list .row')].find((r) => r.textContent.includes('Primary')).click()`);
+check(await until(`document.querySelectorAll('app-ui-design-panel .states figure').length === 5`, 3000), 'Primary shows its five states: normal, hover, pressed, disabled, focused');
+const disabledOpacity = await evaluate(`getComputedStyle(document.querySelector('app-ui-design-panel .states .is-disabled')).opacity`);
+check(disabledOpacity === '0.4', `drawn by the game's own stylesheet: disabled at ${disabledOpacity}`);
+await shot('21-ui-design');
+await evaluate(`__editor.store.selectStyle('callout')`);
+check(await until(`!!document.querySelector('app-ui-design-panel .banner-word') && [...document.querySelectorAll('app-ui-design-panel .props-pane label')].some((l) => l.textContent === 'Where')`, 3000),
+  'an effect style - the Call-out banner - shows its specimen, where it goes and how long it lasts');
+await evaluate(`[...document.querySelectorAll('app-ui-design-panel button')].find((b) => b.textContent.includes('Play It')).click()`);
+await sleep(300);
+check(await evaluate(`document.querySelector('app-ui-design-panel .banner-word').getAnimations().length === 1`), 'Play It plays it');
+await shot('21b-ui-design-banner');
+await evaluate(`__editor.store.selectStyle('primary')`);
+// One edit to the style: every button in it changes, in the viewport and in the played game.
+await evaluate(`__editor.store.updateStyle('primary', { fill: '#3366cc', radius: 20 }, true)`);
+check(await until(`getComputedStyle(document.querySelector('app-ui-design-panel .states button')).backgroundColor === 'rgb(51, 102, 204)'`, 3000), 'its fill changed: the specimens follow');
+await clickText('Viewport', '.docs button');
+await evaluate(`__editor.store.editPage(__editor.store.project().pages.find((p) => p.name === 'mainMenu').id)`);
+const playBg = `[...document.querySelectorAll('.felt-page:not([hidden]) .felt-hud__button')].find((b) => b.textContent.trim() === 'Play')`;
+check(await until(`(() => { const b = ${playBg}; return b && getComputedStyle(b).backgroundColor === 'rgb(51, 102, 204)' && getComputedStyle(b).borderTopLeftRadius === '20px'; })()`, 5000),
+  'and so does the main menu\'s Play button in the viewport: the style, not the widget, decides');
+const howTo = await evaluate(`getComputedStyle([...document.querySelectorAll('.felt-page:not([hidden]) .felt-hud__button')].find((b) => b.textContent.includes('How to'))).backgroundColor`);
+check(howTo === 'rgb(233, 220, 180)', `a Secondary button keeps its own look (${howTo})`);
+await evaluate(`__editor.store.undo()`);
+// A preset: the whole theme, one undo step.
+await evaluate(`__editor.store.applyThemePreset('casino')`);
+check(await until(`(() => { const b = ${playBg}; return b && getComputedStyle(b).textTransform === 'uppercase' && getComputedStyle(b).borderTopLeftRadius === '2px'; })()`, 5000), 'the Casino preset: capitals, square corners');
+await shot('22-casino-theme');
+await evaluate(`__editor.store.undo()`);
+check(await until(`(() => { const b = ${playBg}; return b && getComputedStyle(b).textTransform === 'none' && getComputedStyle(b).backgroundColor === 'rgb(242, 194, 48)'; })()`, 5000), 'one undo takes the whole preset back');
+// A style in use cannot go; a widget names a style of its own kind.
+await evaluate(`__editor.store.removeStyle('primary')`);
+check(await evaluate(`__editor.store.project().theme.styles.some((s) => s.id === 'primary')`), 'a style in use is not deleted (its widgets are named in the log)');
+await evaluate(`__editor.store.editPage(null)`);
+
+console.log('\nParticles: effects, edited and played on the felt');
+await clickText('Particles', '.docs button');
+check(await until(`[...document.querySelectorAll('app-particles-panel .list .row .name')].map((n) => n.textContent).join() === 'confetti,sparkle'`, 5000),
+  'the Particles tab lists Klondike\'s effects: confetti, sparkle');
+check(await evaluate(`!document.querySelector('app-particles-panel .props-pane .head')`), 'with none chosen for you: nothing is edited until one is picked');
+await evaluate(`[...document.querySelectorAll('app-particles-panel .list .row')][0].click()`);
+const feltParticles = `(() => { const c = document.querySelector('app-particles-panel .stage canvas'); return c ? Number(document.querySelector('app-particles-panel .bar .hint').textContent.match(/(\\d+) particles/)?.[1] ?? 0) : -1; })()`;
+check(await until(`${feltParticles} > 20`, 4000), `picked, confetti plays on a felt board of its own: ${await evaluate(feltParticles)} particles`);
+await sleep(400);
+await shot('23-particles');
+// An edit: the count, and the preview plays the new one.
+await evaluate(`__editor.store.updateParticle(__editor.store.particle(), { count: 7, spawn: 0, life: [4000, 4000] }, true)`);
+await sleep(3200);
+await evaluate(`[...document.querySelectorAll('app-particles-panel .bar button')].find((b) => b.textContent.includes('Burst')).click()`);
+check(await until(`${feltParticles} === 7`, 4000), `an edit plays at once: a count of 7 is 7 on the felt (${await evaluate(feltParticles)})`);
+await evaluate(`__editor.store.undo()`);
+// A new one from a preset; and one a script names cannot be deleted.
+await evaluate(`(() => { const s = document.querySelector('app-particles-panel .preset select'); s.value = 'fireworks'; s.dispatchEvent(new Event('change', { bubbles: true })); })()`);
+check(await until(`__editor.store.project().particles.map((x) => x.name).join() === 'confetti,sparkle,fireworks' && !!document.querySelector('app-particles-panel #p-name')`, 3000),
+  'a preset makes a new effect, picked');
+await evaluate(`__editor.store.undo()`);
+await evaluate(`__editor.store.removeParticle(__editor.store.project().particles[1].id)`);
+check(await evaluate(`__editor.store.project().particles.some((x) => x.name === 'sparkle')`), 'an effect a script names - the foundation\'s burst(to, \'sparkle\') - is not deleted');
+await clickText('Viewport', '.docs button');
+
+console.log('\nplaying Klondike in the editor');
+check(await clickText('Play', '.toolbar button'), 'Play starts the game');
+// It opens on its main menu: nothing dealt, the table behind it untouchable.
+const openPage = `[...document.querySelectorAll('.felt-page')].filter((p) => !p.hidden).map((p) => p.querySelector('.felt-hud__w').textContent.trim().split(' ')[0]).join(' ')`;
+await evaluate(pageHelpers);
+check(await until(`${openPage} === 'KLONDIKE' && __editor.viewport().session()?.game.table.cards.length === 0`, 8000), 'it opens on its main menu, with nothing dealt');
+await sleep(500);
+await shot('03b-main-menu');
+await evaluate(`pageButton('How to Play').click()`);
+check(await until(`${openPage} === 'KLONDIKE How'`, 3000), '"How to Play" (a button\'s action) opens the rules over the menu');
+await evaluate(`pageButton('Back').click()`);
+check(await until(`${openPage} === 'KLONDIKE'`, 3000), '"Back" closes it, back to the menu');
+await evaluate(`pageButton('Play').click()`);
+check(await until(`__editor.store.playing() && __editor.viewport().session()?.game.table.zone('column-6')?.size === 7 && ${openPage} === ''`, 15000), '"Play" closes the menu and deals: seven cards in the last column');
+await until(`__editor.viewport().session().game.zones.column.every((c) => c.topCard?.faceUp)`, 8000);
+await sleep(800);
+const faceUp = await evaluate(`__editor.viewport().session().game.zones.column.map((c) => c.cards.filter((s) => s.card.faceUp).length).join('')`);
+check(faceUp === '1111111', `each column turned its last card up (${faceUp})`);
+await shot('04-playing');
+
+// A real tap on the stock turns one onto the waste; undo takes it back.
+const game = `__editor.viewport().session().game`;
+const stockPlace = await evaluate(`(() => { const s = ${game}.zones.stock.stack; return { x: s.x, y: s.y }; })()`);
+await tapBoard(stockPlace.x, stockPlace.y);
+check(await until(`${game}.zones.waste.size === 1 && ${game}.zones.waste.topCard.faceUp`, 5000), 'tapping the stock turns a card onto the waste');
+await sleep(500);
+check(await until(`__editor.viewport().session().canUndo()`, 3000), 'and that can be undone');
+await clickText('Undo', 'app-scene-viewport button');
+check(await until(`${game}.zones.waste.size === 0 && ${game}.zones.stock.size === 24`, 5000), 'Undo puts it back on the stock');
+await sleep(500);
+
+// A real drag: find a column top that another column accepts, and drag it there - dealing again, a few
+// times, until a deal has one: these checks are too important to skip on a deal that happens not to.
+const hasMove = `(() => { const cols = ${game}.zones.column; return cols.some((a) => a.top && cols.some((b) => a !== b && b.accepts([a.topCard], a))); })()`;
+for (let i = 0; i < 8 && !(await evaluate(hasMove)); i++) {
+  await evaluate(`${game}.newGame()`);
+  await until(`${game}.table.zone('column-6')?.size === 7 && !${game}.table.busy`, 15000);
+  await sleep(400);
+}
+const legal = await evaluate(`(() => { const g = ${game}; const cols = g.zones.column;
+  for (const a of cols) for (const b of cols) { if (a === b || !a.top) continue;
+    if (b.accepts([a.topCard], a)) { const p = b.next(); return { from: { x: a.top.x, y: a.top.y }, to: { x: p.x, y: p.y }, a: a.id, b: b.id, card: a.topCard.id }; } }
+  return null; })()`);
+if (legal) {
+  check(await until(`hudButton('Undo')?.disabled === true`, 3000), 'the screen\'s Undo button is disabled: nothing to undo');
+  await dragBoard(legal.from, legal.to);
+  check(await until(`${game}.table.zone(${JSON.stringify(legal.b)}).topCard?.id === ${JSON.stringify(legal.card)}`, 5000),
+    `dragging ${legal.card} from ${legal.a} to ${legal.b} is allowed by the column's rule`);
+  check(await until(`(() => { const z = ${game}.table.zone(${JSON.stringify(legal.a)}); return z.empty || z.topCard.faceUp; })()`, 4000),
+    `the column's own onLeave turns up what ${legal.a} uncovered`);
+  // One action, one undo: the drop, and the card its onLeave turned up after an await, go back together.
+  const uncovered = await evaluate(`(() => { const z = ${game}.table.zone(${JSON.stringify(legal.a)}); return z.empty ? null : z.topCard.id; })()`);
+  check(await until(`hudButton('Undo')?.disabled === false`, 3000), 'after the move, Undo is there to press');
+  await evaluate(`hudButton('Undo').click()`);
+  check(await until(`(() => { const g = ${game}; const a = g.table.zone(${JSON.stringify(legal.a)}); const b = g.table.zone(${JSON.stringify(legal.b)});
+    const turnedBack = ${JSON.stringify(uncovered)} === null || !g.table.card(${JSON.stringify(uncovered)}).card.faceUp;
+    return a.topCard?.id === ${JSON.stringify(legal.card)} && b.topCard?.id !== ${JSON.stringify(legal.card)} && turnedBack && !g.table.busy; })()`, 6000),
+    `one Undo takes back the whole move: ${legal.card} back on ${legal.a}, and the card it uncovered face down again`);
+  check(await until(`hudButton('Undo')?.disabled === true`, 3000), 'and Undo is disabled again: that was the only step');
+} else {
+  console.log('  (no column-to-column move in this deal; drag not tried)');
+}
+// An illegal drag is sent back.
+const illegal = await evaluate(`(() => { const g = ${game}; const cols = g.zones.column;
+  for (const a of cols) for (const b of cols) { if (a === b || !a.top || !b.top) continue;
+    if (!b.accepts([a.topCard], a)) { const p = b.next(); return { from: { x: a.top.x, y: a.top.y }, to: { x: p.x, y: p.y }, a: a.id, card: a.topCard.id }; } }
+  return null; })()`);
+await dragBoard(illegal.from, illegal.to);
+await sleep(900);
+check(await evaluate(`${game}.table.zone(${JSON.stringify(illegal.a)}).topCard?.id === ${JSON.stringify(illegal.card)}`), `a drop the rules refuse goes back (${illegal.card})`);
+
+// The HUD's Menu button pauses: a page over the table, which cannot then be played.
+await evaluate(`hudButton('Menu').click()`);
+check(await until(`${openPage} === 'Paused'`, 3000), 'the Menu button on the screen opens the pause page');
+const tapped = await evaluate(`__editor.viewport().session().game.zones.waste.size`);
+await tapBoard(stockPlace.x, stockPlace.y);
+await sleep(600);
+check(await evaluate(`__editor.viewport().session().game.zones.waste.size === ${tapped}`), 'while it is open, a tap on the stock does nothing');
+await evaluate(`pageButton('Resume').click()`);
+check(await until(`${openPage} === ''`, 3000), '"Resume" closes it');
+
+// Effects: recorded as they appear - they are gone in a second.
+const recordFx = () => evaluate(`(() => { window.__fx = []; new MutationObserver((list) => { for (const m of list) for (const n of m.addedNodes) {
+  if (n instanceof HTMLElement && /felt-float|felt-toast|felt-hud__float/.test(n.className)) window.__fx.push({ cls: n.className.split(' ')[0], text: n.textContent,
+    color: getComputedStyle(n).color, font: getComputedStyle(n).fontFamily.split(',')[0] }); } }).observe(document.body, { childList: true, subtree: true }); })()`);
+await recordFx();
+const fx = () => evaluate(`JSON.stringify(window.__fx)`);
+// An ace home: the Home stat floats its "+1" (its On Rise, the Gain float).
+const ace = await evaluate(`(() => { const g = ${game}; const a = g.table.cards.find((c) => c.card.rank === 'A' && c.card.faceUp && g.table.zoneOf(c)?.top === c)
+  ?? g.table.cards.find((c) => c.card.rank === 'A'); if (!a.card.faceUp) a.setFaceUp(true); return a.card.id; })()`);
+await evaluate(`__editor.viewport().session().game.table.move(__editor.viewport().session().game.table.card('${ace}'), __editor.viewport().session().game.zones.foundation[0], { by: 'tap' })`);
+const gained = await until(`window.__fx.some((f) => f.cls === 'felt-hud__float' && f.text === '+1')`, 4000);
+if (!gained) console.log('    effects:', await fx());
+check(gained, `an ace home: the Home stat floats "+1", in the Gain float (${JSON.parse(await fx()).find((f) => f.text === '+1')?.color})`);
+await sleep(400);
+await evaluate(`window.__fx = []`);
+await evaluate(`__editor.viewport().session().undo()`);
+await until(`${game}.zones.foundation[0].size === 0 && !${game}.table.busy`, 4000);
+await sleep(700);
+check(!JSON.parse(await fx()).some((f) => f.cls === 'felt-hud__float'), `and Undo takes it back without a "-1": putting the table back is not a play (${await fx()})`);
+
+// Everything that happened is recorded, in order.
+const kinds = await evaluate(`[...new Set(${game}.record.events.map((e) => e.type))].join(' ')`);
+// (A refused drop is in the record when the deal gave one to try: not every deal does.)
+// (A tap the table turns into a move is that move, by: tap; a refused drop, when the deal gave one to try.)
+check(['game', 'pickup', 'move', 'undo', 'press', 'page', 'state'].every((k) => kinds.split(' ').includes(k)), `every event of the game is recorded: ${kinds}`);
+const dragged = await evaluate(`${game}.record.events.find((e) => e.type === 'move' && e.by === 'drag')`);
+check(!!dragged && dragged.count >= 1 && /^column-/.test(dragged.from) && /^column-/.test(dragged.to), `a drag is a move, with its cards and where from and to (${JSON.stringify(dragged)?.slice(0, 120)})`);
+check(await evaluate(`__editor.viewport().session().game.record.events.some((e) => e.type === 'state' && e.key === 'moves' && e.delta === 1)`), 'and state.moves going up is an event: a number scored');
+check(await evaluate(`typeof ${game}.elapsed === 'number' && ${game}.elapsed > 0`), 'the game knows how long it has been going');
+
+// Win: every card home, by suit from the ace - the script's isWon sees it.
+await evaluate(`(async () => { const g = ${game}; const order = ['A','2','3','4','5','6','7','8','9','10','J','Q','K'];
+  const suits = ['spades','hearts','diamonds','clubs'];
+  for (const [i, suit] of suits.entries()) for (const rank of order) {
+    const sprite = g.table.card('pack/' + suit + '-' + rank); if (!sprite.card.faceUp) sprite.setFaceUp(true);
+    await g.table.move(sprite, g.zones.foundation[i], { instant: true }); } })()`);
+check(await until(`${openPage} === 'Solved!' && !document.querySelector('.banner')`, 5000), 'moving every card home wins: the scene\'s won page opens, not the banner');
+const suitDone = JSON.parse(await fx()).filter((f) => f.cls === 'felt-toast').map((f) => f.text.replace(/×\d+$/, ''));
+check(suitDone.includes('Spades complete!'), `a whole suit home: the foundation's script calls a Notice banner (${[...new Set(suitDone)].join(', ')})`);
+check((await evaluate(`document.querySelector('app-scene-viewport .status').textContent`)).startsWith('Solved in'), 'onWin wrote to the status line');
+const wonStats = await evaluate(`[...document.querySelectorAll('.felt-page:not([hidden]) .felt-hud__stat')].map((v) => v.querySelector('.cap').textContent + '=' + v.querySelector('.val').textContent).join(' ')`);
+check(wonStats.startsWith(`Moves=${await evaluate(`__editor.viewport().session().game.state.moves`)} Time=`) && /Time=\d+:\d\d$/.test(wonStats),
+  `and its Moves and Time stats show the moves and how long it took, by their templates (${wonStats})`);
+await sleep(400);
+await shot('05b-won-page');
+await evaluate(`pageButton('Main Menu').click()`);
+check(await until(`${openPage} === 'Solved! KLONDIKE'`, 3000), '"Main Menu" opens the menu over it');
+await evaluate(`pageButton('Play').click()`);
+check(await until(`${openPage} === '' && __editor.viewport().session().game.table.zone('column-6')?.size === 7 && !__editor.viewport().session().game.won`, 10000), 'and Play from there closes both and deals again');
+await shot('05-won');
+await clickText('Stop', '.toolbar button');
+check(await until(`!__editor.store.playing() && document.querySelectorAll('.handle').length === 15`, 5000), 'Stop goes back to editing');
+
+console.log('\nStatistics: every game, every event');
+await clickText('Statistics', '.docs button');
+check(await until(`document.querySelectorAll('app-stats-panel .list .row').length === 12`, 5000), 'the Statistics tab lists Klondike\'s twelve statistics');
+const winsRow = await evaluate(`[...document.querySelectorAll('app-stats-panel .list .row')].find((r) => r.querySelector('.name').textContent === 'wins').querySelector('.val').textContent`);
+check(/· [1-9]/.test(winsRow), `wins, this game · every game: ${winsRow} - the game won above is counted`);
+check(await until(`[...document.querySelectorAll('app-stats-panel .events .type')].some((t) => t.textContent === 'game')`, 3000), 'Events: the last game\'s, as they happened');
+await shot('27-stats-events');
+await evaluate(`[...document.querySelectorAll('app-stats-panel .bar .tab')].find((t) => t.textContent.includes('Games')).click()`);
+const rows = await until(`document.querySelectorAll('app-stats-panel tbody tr').length >= 3 && [...document.querySelectorAll('app-stats-panel tbody td')].some((td) => td.textContent === 'won')`, 3000);
+check(rows, `Games: every game kept, each with every statistic, and the total (${await evaluate(`document.querySelectorAll('app-stats-panel tbody tr').length`)} rows)`);
+await shot('28-stats-games');
+// A statistic declared now counts the games already played: the sum of every state change of moves.
+await evaluate(`__editor.store.addStat()`);
+await evaluate(`__editor.store.updateStat(__editor.store.stat(), { name: 'movesMade', event: 'state', measure: 'sum', field: 'delta', where: { field: 'key', value: 'moves' } }, true)`);
+const made = await until(`(() => { const r = [...document.querySelectorAll('app-stats-panel .list .row')].find((x) => x.querySelector('.name').textContent === 'movesMade'); return r && /· [1-9]/.test(r.querySelector('.val').textContent); })()`, 3000);
+check(made, 'a statistic declared now is worked out over the games already played');
+await evaluate(`__editor.store.undo()`);
+await evaluate(`__editor.store.removeStat(__editor.store.project().stats.find((x) => x.name === 'wins').id)`);
+check(await evaluate(`__editor.store.project().stats.some((x) => x.name === 'wins')`), 'a statistic a template reads ({allTime.wins} on the main menu) is not deleted');
+await clickText('Viewport', '.docs button');
+
+console.log('\nKlondike options: draw three, either hand');
+await evaluate(`localStorage.removeItem('felt-options:' + __editor.store.project().id)`);
+check(await clickText('Play', '.toolbar button'), 'Play again');
+await until(`${openPage} === 'KLONDIKE'`, 8000);
+// The Statistics page: a table of the game's record.
+await evaluate(`pageButton('Statistics').click()`);
+const statRows = `[...document.querySelectorAll('.felt-page:not([hidden]) .felt-hud__statboard tbody tr')].map((r) => [...r.children].map((c) => c.textContent).join('|'))`;
+check(await until(`${statRows}.length === 12`, 3000), 'the main menu\'s Statistics page: a table of twelve statistics');
+const rowsNow = await evaluate(statRows);
+check(/^Games played\|\d+\|[1-9]\d*$/.test(rowsNow[0]) && /^Games won\|\d+\|[1-9]\d*$/.test(rowsNow[1]) && /^Fastest win\|.*\|\d+:\d\d$/.test(rowsNow[2]),
+  `each with this game and every game, a time in m:ss (${rowsNow.slice(0, 3).join('; ')})`);
+await shot('29-statistics-page');
+await evaluate(`pageButton('Done').click()`);
+await until(`${openPage} === 'KLONDIKE'`, 3000);
+const menuRecord = await evaluate(`[...document.querySelectorAll('.felt-page:not([hidden]) .felt-hud__text')].map((t) => t.textContent).find((t) => t.includes('played'))`);
+check(/^[1-9]\d* played · [1-9]\d* won · fastest \d+:\d\d$/.test(menuRecord ?? ''), `the main menu shows the record, from every game kept: "${menuRecord}"`);
+await evaluate(`pageButton('Options').click()`);
+const segs = `[...document.querySelectorAll('.felt-page:not([hidden]) .felt-hud__choice')].map((c) => c.querySelector('.cap').textContent + ':' + [...c.querySelectorAll('.seg')].map((b) => b.textContent + (b.getAttribute('aria-pressed') === 'true' ? '*' : '')).join('|')).join(' ')`;
+check(await until(`${segs} === 'Draw:One card*|Three cards Hand:Stock on the left*|Stock on the right'`, 3000), `the main menu's Options page: two choices, each as it starts (${await evaluate(segs)})`);
+await shot('24-options');
+const pickSeg = (text) => evaluate(`[...document.querySelectorAll('.felt-page:not([hidden]) .seg')].find((b) => b.textContent === '${text}').click()`);
+await pickSeg('Three cards');
+check(await until(`${segs}.startsWith('Draw:One card|Three cards*')`, 2000), 'Three cards, picked');
+check(await evaluate(`Object.values(JSON.parse(localStorage.getItem('felt-options:' + __editor.store.project().id) ?? '{}')).includes('3')`), 'and kept on this device');
+await evaluate(`pageButton('Done').click()`);
+await evaluate(`pageButton('Play').click()`);
+const kg = `__editor.viewport().session().game`;
+check(await until(`${kg}.table.zone('column-6')?.size === 7 && !${kg}.table.busy && ${openPage} === ''`, 15000), 'Play deals');
+const stockXY = await evaluate(`(() => { const z = ${kg}.zones.stock; return { x: z.stack.x, y: z.stack.y }; })()`);
+await tapBoard(stockXY.x, stockXY.y);
+check(await until(`${kg}.zones.waste.size === 3 && !${kg}.table.busy`, 4000), `a tap on the stock turns three onto the waste (${await evaluate(`${kg}.zones.waste.size`)})`);
+await sleep(500);
+const fanned = await evaluate(`${kg}.zones.waste.cards.map((c) => Math.round(c.x)).join()`);
+check(new Set(fanned.split(',')).size === 3, `fanned, all three readable (${fanned})`);
+await evaluate(`__editor.viewport().session().undo()`);
+check(await until(`${kg}.zones.waste.size === 0 && !${kg}.table.busy`, 4000), 'one Undo puts all three back');
+// The other hand, mid-game: the table turns round, cards and all.
+await evaluate(`hudButton('Menu').click()`);
+await until(`${openPage} === 'Paused'`, 3000);
+await evaluate(`pageButton('Options').click()`);
+await until(`${openPage} === 'Paused Options'`, 3000);
+await pickSeg('Stock on the right');
+const zoneX = (id) => `${kg}.table.zone('${id}').stack.x`;
+check(await until(`${zoneX('stock')} === 455 && ${zoneX('foundation-0')} === 245 && ${zoneX('foundation-3')} === 35 && ${kg}.zones.waste.stack.fan === 'left'`, 3000),
+  'Stock on the right, mid-game: stock, waste and foundations swap sides at once, the waste fanning left');
+check(await evaluate(`${zoneX('column-0')} === 35 && ${zoneX('column-6')} === 455`), 'and the seven columns stay where they are (declared not to mirror)');
+await evaluate(`pageButton('Done').click()`);
+await evaluate(`pageButton('Resume').click()`);
+await until(`${openPage} === '' && !${kg}.table.busy`, 3000);
+await sleep(500);
+const mirroredDown = await until(`Math.round(${kg}.zones.stock.top.x) === 455 && Math.round(${kg}.table.zone('column-0').top.x) === 35`, 3000);
+const stockTop = await evaluate(`Math.round(${kg}.zones.stock.top.x)`);
+const col0 = await evaluate(`Math.round(${kg}.table.zone('column-0').top.x)`);
+check(mirroredDown, `the cards went with their zones: the stock's at x ${stockTop}, column-0's still at ${col0}`);
+await shot('25-right-hand');
+await tapBoard(455, stockXY.y);
+check(await until(`${kg}.zones.waste.size === 3 && !${kg}.table.busy`, 4000), 'and a tap on the stock, now on the right, still turns three');
+// Kept: a new deal is right-handed and draws three, till changed back.
+// Pressed straight after the stock, while its cards settle: the press waits for them, not lost.
+await evaluate(`hudButton('Menu').click()`);
+check(await until(`${openPage} === 'Paused'`, 3000), 'Menu, pressed while the turned cards still settle, opens the pause page once they have');
+await evaluate(`pageButton('New Game').click()`);
+check(await until(`${kg}.table.zone('column-6')?.size === 7 && !${kg}.table.busy && ${zoneX('stock')} === 455`, 15000), 'a new game keeps them: dealt right-handed');
+await evaluate(`localStorage.removeItem('felt-options:' + __editor.store.project().id)`);
+// The win: confetti, before the won page.
+await evaluate(`(async () => { const g = ${kg}; const order = ['A','2','3','4','5','6','7','8','9','10','J','Q','K'];
+  const suits = ['spades','hearts','diamonds','clubs'];
+  for (const [i, suit] of suits.entries()) for (const rank of order) {
+    const sprite = g.table.card('pack/' + suit + '-' + rank); if (!sprite.card.faceUp) sprite.setFaceUp(true);
+    await g.table.move(sprite, g.zones.foundation[i], { instant: true }); } })()`);
+const confetti = `(${kg}.table.board.services.get('felt:particles')?.count ?? 0)`;
+check(await until(`${confetti} > 40 && ${openPage} === ''`, 5000), `won: confetti over the table (${await evaluate(confetti)} particles), the won page not open yet`);
+await sleep(700);
+await shot('26-confetti');
+check(await until(`${openPage} === 'Solved!'`, 8000), 'and once onWin has awaited it, the won page');
+await clickText('Stop', '.toolbar button');
+await until(`!__editor.store.playing()`, 5000);
+
+// --- standalone ---------------------------------------------------------------
+console.log('\nplaying on its own page');
+const projectId = await evaluate(`__editor.store.project().id`);
+await sleep(600);
+await send('Page.navigate', { url: `${host}/play/${projectId}` });
+await until(`!!document.querySelector('.felt-page')`, 15000);
+await evaluate(pageHelpers);
+check(await until(`!!pageButton('Play')`, 5000), '/play/:id opens Klondike on its main menu, with no editor');
+await evaluate(`pageButton('Play').click()`);
+check(await until(`window.__play?.session.game.table.zone('column-6')?.size === 7`, 15000), 'and Play deals');
+check(await until(`[...document.querySelectorAll('.felt-hud:not(.felt-page) .felt-hud__stat .cap')].map((c) => c.textContent).join() === 'Moves,Home,Passes'
+  && document.querySelector('.felt-hud:not(.felt-page) .felt-hud__stat .val').textContent === '0'`, 5000), 'with its screen: Moves, Home and Passes, live');
+await sleep(1500);
+await shot('06-play-alone');
+
+// --- from nothing: a new project ----------------------------------------------
+console.log('\na new project');
+await send('Page.navigate', { url: `${host}/` });
+await until(`!!document.querySelector('app-menu-page h1')`);
+await sleep(500);
+check(await until(`[...document.querySelectorAll('.tile-name')].some((t) => t.textContent.includes('Klondike'))`, 5000), 'the copy is listed under Recent Projects');
+await evaluate(`(() => { const i = document.querySelector('#new-name'); i.value = 'Smoke test'; i.dispatchEvent(new Event('input', { bubbles: true })); })()`);
+await sleep(200);
+await shot('07-project-browser');
+await clickText('Create', 'footer button');
+check(await until(`location.pathname.startsWith('/edit/') && __editor?.store.project()?.name === 'Smoke test'`, 8000), 'Create opens the new project in the editor');
+check(await until(`!!__editor.viewport()?.board`, 5000), 'with its first scene on a board');
+await clickText('Pile', 'app-outliner-panel button');
+check(await until(`__editor.store.scene().zones.length === 2 && __editor.store.selection()?.id === 'pile'`, 3000), '+ Pile adds a zone, named and selected');
+await sleep(800);
+await shot('08-blank-project');
+await clickText('Play', '.toolbar button');
+check(await until(`__editor.viewport().session()?.game.zones.stock.size === 52`, 8000), 'the starter script deals a deck onto the stock');
+await sleep(800);
+await stockTapAndCheck();
+async function stockTapAndCheck() {
+  const s = await evaluate(`(() => { const z = __editor.viewport().session().game.zones.stock.stack; return { x: z.x, y: z.y }; })()`);
+  await tapBoard(s.x, s.y);
+  check(await until(`__editor.viewport().session().game.zones.stock.topCard.faceUp`, 4000), 'its onTap turns the top card over');
+}
+
+// The script as a document, and the log under the viewport.
+await clickText('Script', '.docs button');
+check(await until(`!!document.querySelector('#scene-script')`, 3000), 'the Script tab opens the scene script');
+await sleep(300);
+await shot('08b-script');
+await clickText('Viewport', '.docs button');
+await clickText('Output Log', '.statusbar button');
+check(await until(`!!document.querySelector('app-output-log .log')`, 3000), 'the status bar opens the Output Log');
+await sleep(600);
+await shot('08c-output-log');
+
+// Scripts go only along script links: the flow graph shows every way there is.
+await clickText('Stop', '.toolbar button');
+await sleep(400);
+await evaluate(`(() => { const st = __editor.store; st.addPage(); st.setStartPage(''); st.editPage(null);
+  st.updateScene({ script: 'function onTap() { showPage(mainMenu); }' }, true); })()`);
+const linkPage = await evaluate(`__editor.store.project().pages[0].id`);
+await clickText('Play', '.toolbar button');
+await until(`!!__editor.viewport().session()?.game`, 5000);
+await sleep(600);
+await tapBoard(240, 360);
+check(await until(`__editor.store.lines().some((l) => l.level === 'error' && l.text.includes('no script link leads there'))`, 3000)
+  && await evaluate(`__editor.viewport().session().game.openPages.length === 0`),
+  'with no script link, showPage(mainMenu) does nothing - and the log says which link to add');
+await clickText('Stop', '.toolbar button');
+await sleep(400);
+check(await evaluate(`__editor.store.linkFlow('add:' + __editor.store.scene().id, ${JSON.stringify(linkPage)})`), 'a script link from the scene to the page (as dragging "+ script link" makes)');
+await clickText('Play', '.toolbar button');
+await until(`!!__editor.viewport().session()?.game`, 5000);
+await sleep(600);
+await tapBoard(240, 360);
+check(await until(`__editor.viewport().session().game.openPages[0] === ${JSON.stringify(linkPage)}`, 3000), 'along it, the same showPage opens the page');
+
+// Turns are declared: seats and no first turn, nobody plays - and it says so.
+await clickText('Stop', '.toolbar button');
+await sleep(300);
+await evaluate(`__editor.store.addSeat()`);
+check(await until(`!!document.querySelector('app-outliner-panel .error')?.textContent.includes('No first turn')`, 3000), 'a seat and no first turn: the Outliner says so');
+await clickText('Play', '.toolbar button');
+check(await until(`__editor.store.lines().some((l) => l.text.includes('no first turn: nobody may play'))`, 5000), 'and Play says nobody may play');
+await clickText('Stop', '.toolbar button');
+await clickText('World Settings', '.drawer.right .tab');
+await until(`!!document.querySelector('#w-first-seat')`, 3000);
+await evaluate(`(() => { const s = document.querySelector('#w-first-seat'); s.value = __editor.store.scene().seats[0].id; s.dispatchEvent(new Event('change', { bubbles: true })); })()`);
+check(await until(`__editor.store.scene().firstSeat === __editor.store.scene().seats[0].id && !document.querySelector('app-outliner-panel .error')`, 3000),
+  'World Settings › Turns: First Turn chosen, the warning goes');
+
+// --- two players: Crazy Eights --------------------------------------------------
+console.log('\nCrazy Eights: seats, a hidden hand, the computer, buttons');
+await clickText('Stop', '.toolbar button');
+await sleep(600);
+await send('Page.navigate', { url: `${host}/` });
+await until(`!!document.querySelector('app-menu-page h1')`);
+await clickText('Card Games', 'button.cat');
+await until(`[...document.querySelectorAll('.tile-name')].some((t) => t.textContent.includes('Crazy Eights'))`, 3000);
+await evaluate(`[...document.querySelectorAll('.tile')].find((t) => t.textContent.includes('Crazy Eights')).click()`);
+await sleep(200);
+check(await clickText('Make a Copy'), 'Crazy Eights can be copied from the templates');
+check(await until(`__editor?.store.project()?.name === 'Crazy Eights' && !!__editor.viewport()?.board`, 8000), 'it opens in the editor');
+const eSeats = await evaluate(`__editor.store.scene().seats.map((s) => s.id + ':' + s.kind).join(' ')`);
+check(eSeats === 'you:human computer:ai', `it has two seats, in turn order (${eSeats})`);
+await evaluate(`[...document.querySelectorAll('app-outliner-panel [role=option]')].find((r) => r.textContent.includes('Computer')).click()`);
+check(await until(`!!document.querySelector('#d-skind') && document.querySelector('#d-skind').value === 'ai'`, 3000), 'selecting a seat shows it in Details, played by the computer');
+await sleep(400);
+await shot('11-eights-seat');
+await evaluate(`__editor.store.select({ kind: 'zone', id: 'discard' })`);
+check(await until(`document.querySelectorAll('.rule-head select').length === 2`, 3000), 'each rule has a presets menu');
+await evaluate(`(() => { const s = document.querySelector('#d-owner'); return s; })()`);
+check(await evaluate(`__editor.store.scene().decks[0].startsIn === 'stock' && document.querySelector('#d-start').value === ''`), 'the deck starts in the stock, not the discard');
+await sleep(300);
+await shot('11a-eights-rules');
+await evaluate(`[...document.querySelectorAll('app-outliner-panel [role=option]')].find((r) => r.textContent.includes('pack')).click()`);
+check(await until(`!!document.querySelector('app-deck-details') && document.querySelector('#k-home').value === 'stock' && document.querySelector('#k-preset').value === 'full'`, 3000),
+  'selecting the deck in the Outliner shows it: a full pack, starting in the stock');
+await evaluate(`[...document.querySelectorAll('app-deck-details .tog')].find((b) => b.textContent.trim() === '2').click()`);
+check(await until(`__editor.store.scene().decks[0].ranks.length === 12`, 2000), 'a rank can be taken out of the deck');
+await sleep(300);
+await shot('11b-eights-deck');
+await evaluate(`__editor.store.undo()`);
+check(await until(`__editor.store.scene().decks[0].ranks.length === 13`, 2000), 'and undo puts it back');
+
+// Object scripts: the computer's brain is its seat's own script.
+await evaluate(`__editor.store.select({ kind: 'seat', id: 'computer' })`);
+check(await until(`[...document.querySelectorAll('app-object-script .hook-name.on')].map((h) => h.textContent.trim()).join(' ') === 'onTurn aiTurn'`, 3000),
+  'the computer seat\'s Details lists its script\'s hooks: onTurn, aiTurn');
+await clickText('Open Script', 'app-object-script button');
+check(await until(`document.querySelector('#object-script')?.value.includes('async function aiTurn()')`, 3000), 'Open Script shows its own script as a document tab');
+check(await evaluate(`[...document.querySelectorAll('.docs .tab')].some((t) => t.textContent.includes('computer'))`), 'in a tab named for it');
+await sleep(300);
+await shot('11c-eights-seat-script');
+// A hook added from Details: the title label learns to answer a tap.
+const titleId = await evaluate(`__editor.store.scene().labels.find((l) => l.text === 'CRAZY EIGHTS').id`);
+await evaluate(`__editor.store.select({ kind: 'label', id: ${JSON.stringify(titleId)} })`);
+await until(`!!document.querySelector('app-object-script')`, 3000);
+await evaluate(`document.querySelector('app-object-script button[aria-label="Add onTap"]').click()`);
+check(await until(`document.querySelector('#object-script')?.value.includes('function onTap()') && __editor.store.label().script.includes('function onTap()')`, 3000),
+  '"Add onTap" writes the hook into the label\'s script and opens it');
+// A mistake in it is pinned on it.
+await evaluate(`(() => { const t = document.querySelector('#object-script'); t.value = 'function onTap() {\\n  self.text = (;\\n}'; t.dispatchEvent(new Event('input', { bubbles: true })); })()`);
+check(await until(`document.querySelector('app-script-panel .bad-line')?.textContent.includes('script, line 2')`, 3000), 'a syntax error is reported against the label\'s script, line 2');
+check(await evaluate(`[...document.querySelectorAll('.docs .tab')].some((t) => t.classList.contains('active') && !!t.querySelector('.dot'))`), 'and its tab is marked');
+await sleep(200);
+await shot('11d-object-script-error');
+await evaluate(`(() => { const t = document.querySelector('#object-script'); t.value = "function onTap() {\\n  self.text = 'Tapped!';\\n}\\n"; t.dispatchEvent(new Event('input', { bubbles: true })); t.dispatchEvent(new Event('change', { bubbles: true })); })()`);
+check(await until(`__editor.store.compiled()?.ok`, 3000), 'fixed, everything compiles again');
+await clickText('Viewport', '.docs button');
+
+await clickText('Play', '.toolbar button');
+const eg = `__editor.viewport().session().game`;
+check(await until(`${eg}.zones.mine.size === 7 && ${eg}.zones.theirs.size === 7 && ${eg}.zones.discard.size === 1`, 15000), 'seven cards each, one turned up');
+check(await until(`${eg}.turn?.id === 'you'`, 3000), 'and it is your turn');
+await sleep(800);
+const shown = await evaluate(`(() => { const g = ${eg}; return { theirs: g.zones.theirs.cards.filter((c) => c.shownFace).length,
+  theirsUp: g.zones.theirs.cards.filter((c) => c.card.faceUp).length, mine: g.zones.mine.cards.filter((c) => c.shownFace).length }; })()`);
+check(shown.theirs === 0 && shown.theirsUp === 7 && shown.mine === 7, `the computer's hand shows you its backs; yours shows faces (${JSON.stringify(shown)})`);
+await shot('12-eights-deal');
+
+// Your turn: a card you can play onto the discard, or Draw. The computer's
+// whole turn can be over between two looks, so it is counted by its undo
+// step (labelled "computer's turn"), not caught in the act.
+const aiTurns = `${eg}.history.steps.slice(0, ${eg}.history.index + 1).filter((s) => s.label === "computer's turn").length`;
+const before = await evaluate(`(() => { const g = ${eg}; return { mine: g.zones.mine.size, discard: g.zones.discard.size, stock: g.zones.stock.size }; })()`);
+const play = await evaluate(`(() => { const g = ${eg}; const top = g.zones.discard.topCard;
+  const c = g.zones.mine.cards.find((s) => s.card.rank !== '8' && (s.card.suit === top.suit || s.card.rank === top.rank));
+  return c ? { x: c.x, y: c.y, id: c.card.id, to: { x: g.zones.discard.stack.x, y: g.zones.discard.stack.y } } : null; })()`);
+if (play) {
+  await dragBoard({ x: play.x, y: play.y - 20 }, play.to);
+  check(await until(`${eg}.zones.discard.cards.some((c) => c.card.id === ${JSON.stringify(play.id)})`, 5000), `you play ${play.id} onto the discard (the discard's onEnter passes the turn)`);
+} else {
+  await tapBoard(240, 525);
+  check(await until(`${eg}.zones.mine.size === ${before.mine + 1}`, 5000), 'nothing to play: Draw (a felt button, its own onPress) draws you a card');
+  // A playable draw leaves the turn with you, the button now Pass: decided by the game's state, not the clock.
+  await until(`${eg}.turn?.id === 'computer' || (${eg}.state.drew === true && ${eg}.turn?.id === 'you' && !${eg}.history.busy && !${eg}.table.busy)`, 6000);
+  await sleep(300);
+  if (await evaluate(`${eg}.state.drew === true && ${eg}.turn?.id === 'you'`)) await tapBoard(240, 525);
+}
+check(await until(`${aiTurns} === 1 && ${eg}.turn?.id === 'you' && !${eg}.thinking`, 10000), 'the computer takes its turn (its seat\'s aiTurn) and passes back');
+const after = await evaluate(`(() => { const g = ${eg}; return { theirs: g.zones.theirs.size, discard: g.zones.discard.size, stock: g.zones.stock.size }; })()`);
+check(after.theirs !== 7 || after.discard > before.discard + (play ? 1 : 0), `the computer played or drew (${JSON.stringify(after)})`);
+await sleep(600);
+await shot('13-eights-turns');
+const eightsHistory = `JSON.stringify({ turn: ${eg}.turn?.id, theirs: ${eg}.zones.theirs.size, mine: ${eg}.zones.mine.size, discard: ${eg}.zones.discard.size,
+  index: ${eg}.history.index, steps: ${eg}.history.steps.map((s) => (s.label ?? '-') + ':' + s.game?.turn + ':' + s.moves.map((m) => m.from + '>' + m.to).join(',')) })`;
+console.log('    before undo:', await evaluate(eightsHistory));
+await evaluate(`__editor.viewport().session().undo()`);
+const backPast = await until(`${eg}.turn?.id === 'you' && ${eg}.zones.theirs.size === 7 && ${aiTurns} === 0`, 6000);
+if (!backPast) console.log('    after undo: ', await evaluate(eightsHistory));
+check(backPast, 'Undo goes back past the computer\'s turn to yours');
+// A new deal, for the Draw button from a turn's start.
+await evaluate(`__editor.viewport().session().newGame()`);
+await until(`${eg}.zones.mine.size === 7 && ${eg}.zones.theirs.size === 7 && ${eg}.zones.discard.size === 1 && ${eg}.turn?.id === 'you' && !${eg}.table.busy`, 15000);
+// The Draw button, every time: its own onPress draws; a card you cannot play passes the turn, one you can makes it Pass.
+await sleep(400);
+const mineNow = await evaluate(`${eg}.zones.mine.size`);
+await tapBoard(240, 525);
+check(await until(`${eg}.zones.mine.size === ${mineNow + 1}`, 5000), 'Draw (a felt button with its own onPress) draws you a card');
+// Settled: either the draw could not be played (the computer's turn now), or it could - you have drawn, it is
+// still your turn, and the button is Pass. Decided by the game's own state, not the clock.
+await until(`${eg}.turn?.id === 'computer' || (${eg}.state.drew === true && ${eg}.turn?.id === 'you' && !${eg}.history.busy && !${eg}.table.busy)`, 6000);
+await sleep(300);
+if (await evaluate(`${eg}.state.drew === true && ${eg}.turn?.id === 'you'`)) await tapBoard(240, 525);
+check(await until(`${aiTurns} === 1 && ${eg}.turn?.id === 'you' && !${eg}.thinking && !${eg}.history.busy`, 10000), 'and the turn goes round the computer and back');
+const theirsBeforeAi = await evaluate(`${eg}.history.steps[${eg}.history.steps.findIndex((s) => s.label === "computer's turn") - 1]?.table.zones.theirs.length`);
+// Undo on the Draw path: the computer's turn goes, and the Draw (and any Pass) were whole steps of their own.
+await evaluate(`__editor.viewport().session().undo()`);
+const drawUndone = await until(`${eg}.turn?.id === 'you' && ${aiTurns} === 0 && ${eg}.zones.theirs.size === ${theirsBeforeAi} && !${eg}.table.busy`, 6000);
+if (!drawUndone) console.log('    after undo: ', await evaluate(eightsHistory));
+check(drawUndone, `after a Draw, Undo goes back past the computer's turn to yours: its hand ${theirsBeforeAi} again`);
+await sleep(500);
+await tapBoard(240, 232);
+await sleep(400);
+await shot('13b-label-tapped');
+check(await evaluate(`__editor.store.lines().every((l) => l.level !== 'error')`), 'no script errors in the Output Log while playing');
+await clickText('Stop', '.toolbar button');
+
+// --- decks: two backs in one shoe, spawned fresh ---------------------------------
+console.log('\nGo Fish: turns, a computer that asks back, books, a whole game');
+await send('Page.navigate', { url: `${host}/` });
+await until(`!!document.querySelector('app-menu-page h1')`);
+await clickText('Card Games', 'button.cat');
+await until(`[...document.querySelectorAll('.tile-name')].some((t) => t.textContent.includes('Go Fish'))`, 3000);
+await evaluate(`[...document.querySelectorAll('.tile')].find((t) => t.textContent.includes('Go Fish')).click()`);
+await sleep(200);
+check(await clickText('Make a Copy'), 'Go Fish can be copied from the templates');
+check(await until(`__editor?.store.project()?.name === 'Go Fish' && !!__editor.viewport()?.board`, 8000), 'it opens in the editor');
+await evaluate(pageHelpers);
+check(await clickText('Play', '.toolbar button'), 'Play deals it');
+const fg = `__editor.viewport().session().game`;
+// Where on a card a person would touch it: a point the board says is that card, not the one overlapping it.
+const touchOf = (which) => evaluate(`(() => { const g = __editor.viewport().session().game; const c = ${which}; if (!c) return null;
+  for (const dx of [-8, -14, -4, 0, -20, 6, 12]) for (const dy of [0, -12, 12]) { if (g.table.board.pick(c.x + dx, c.y + dy) === c) return { x: c.x + dx, y: c.y + dy }; }
+  return { x: c.x - 8, y: c.y }; })()`);
+
+check(await until(`${fg}.zones.pond.size === 38 && !${fg}.table.busy`, 15000), 'seven each from the pond: 38 left');
+// Every frame, whatever the computer's hand holds - a card on its way in too - must face you its back.
+await evaluate(`(() => { window.__peeks = []; const g = () => __editor.viewport()?.session()?.game; const look = () => { const game = g();
+  if (game) for (const c of game.zones.theirs.cards) if (c.facingSide === 'face' && !window.__peeks.includes(c.card.id)) window.__peeks.push(c.card.id);
+  window.__peekLoop = requestAnimationFrame(look); }; look(); })()`);
+await until(`!${fg}.table.busy && ${fg}.turn?.id === 'you'`, 8000);
+const gf_handShown = await evaluate(`({ order: ${fg}.zones.mine.cards.map((c) => c.card.rank).join(' ') })`);
+const gf_ranks = ['A', '2', '3', '4', '5', '6', '7', '8', '9', '10', 'J', 'Q', 'K'];
+const gf_sorted = gf_handShown.order.split(' ').every((r, i, all) => i === 0 || gf_ranks.indexOf(all[i - 1]) <= gf_ranks.indexOf(r));
+check(gf_sorted, `your hand is kept in order: ${gf_handShown.order}`);
+// However long a hand gets, every card is on the table: dealt thirteen, the arc stays inside it.
+const onTable = `${fg}.zones.mine.places(13).concat(${fg}.zones.theirs.places(13)).every((p) => p.y > 30 && p.y < 690 && p.x > 25 && p.x < 455)`;
+check(await evaluate(onTable), "a hand of thirteen still fits on the table, every card in reach");
+check(await evaluate(`${fg}.turn?.id === 'you'`), 'and it is your turn first');
+await shot('30-go-fish');
+// Ask: tap your first card. Either the computer hands over (and it is still yours), or you go fish.
+const gf_before = await evaluate(`({ mine: ${fg}.zones.mine.size, pond: ${fg}.zones.pond.size, rank: ${fg}.zones.mine.cards[0].card.rank, theirs: ${fg}.zones.theirs.cards.filter((c) => c.card.rank === ${fg}.zones.mine.cards[0].card.rank).length })`);
+const gf_firstAt = await touchOf(`g.zones.mine.cards[0]`);
+await tapBoard(gf_firstAt.x, gf_firstAt.y);
+check(await until(`${fg}.record.events.some((e) => e.type === 'record' && e.name === 'ask' && e.seat === 'you')`, 5000), `tapping a card asks for its rank (${gf_before.rank}s; the computer has ${gf_before.theirs})`);
+const gf_asked = await evaluate(`${fg}.record.events.find((e) => e.type === 'record' && e.name === 'ask' && e.seat === 'you')`);
+check(gf_asked.rank === gf_before.rank && gf_asked.got === gf_before.theirs, `the computer hands over exactly what it has of that rank: ${gf_asked.got}`);
+// Play it out: whenever it is your turn, ask for your first card's rank - until every book is made.
+let gf_t0 = Date.now();
+let gf_asks = 0;
+let gf_owedSeen = false;
+let gf_missBack = false;
+let gf_given = 0;
+const gf_owedChecks = [];
+// Played to the end - and again (up to three games) if the computer never asked for a rank you held: the deal decides that.
+for (let gf_game = 0; gf_game < 3; gf_game++) {
+  if (gf_game) {
+    await evaluate(`__editor.viewport().session().newGame()`);
+    await until(`${fg}.zones.pond.size === 38 && !${fg}.table.busy && ${fg}.turn?.id === 'you'`, 15000);
+    gf_t0 = Date.now();
+  }
+  while (Date.now() - gf_t0 < 240000) {
+    const gf_state = await evaluate(`({ over: ${fg}.won || ${fg}.lost, mine: ${fg}.turn?.id === 'you' && !${fg}.table.busy && !${fg}.thinking && !${fg}.history.busy, n: ${fg}.zones.mine.size,
+      owed: ${fg}.state.owed ?? null })`);
+    if (gf_state.over) break;
+    if (gf_state.mine && gf_state.owed) {
+      // Asked for a rank you hold: hand them over yourself, one at a time, onto the computer's hand.
+      if (!gf_owedSeen) {
+        gf_owedSeen = true;
+        const asksBefore = await evaluate(`${fg}.record.events.filter((e) => e.type === 'record' && e.name === 'ask').length`);
+        const theirsBefore = await evaluate(`${fg}.zones.theirs.size`);
+        const tapAt = await touchOf(`g.zones.mine.cards[0]`);
+        await tapBoard(tapAt.x, tapAt.y);
+        await sleep(700);
+        gf_owedChecks.push(await evaluate(`${fg}.record.events.filter((e) => e.type === 'record' && e.name === 'ask').length`) === asksBefore
+          && await evaluate(`${fg}.zones.theirs.size`) === theirsBefore);
+        // A card of another rank, dragged across, goes back.
+        const wrong = await touchOf(`g.zones.mine.cards.find((x) => x.card.rank !== g.state.owed)`);
+        if (wrong) {
+          await dragBoard(wrong, { x: 240, y: 110 });
+          await sleep(900);
+          gf_owedChecks.push(await evaluate(`${fg}.zones.theirs.size`) === theirsBefore);
+        }
+        // A flick that misses - down the table, away from the computer - comes back to your hand, to be flicked again.
+        const missAt = await touchOf(`g.zones.mine.cards.find((x) => x.card.rank === g.state.owed)`);
+        const missId = await evaluate(`${fg}.zones.mine.cards.find((x) => x.card.rank === ${fg}.state.owed).card.id`);
+        await flickBoard(missAt, { x: 0, y: 80 });
+        gf_missBack = await until(`${fg}.table.moving.size === 0 && !${fg}.table.busy && ${fg}.zones.mine.cards.some((c) => c.card.id === '${missId}')
+          && ${fg}.zones.theirs.size === ${await evaluate(`${fg}.zones.theirs.size`)}`, 5000);
+      }
+      const give = await touchOf(`g.zones.mine.cards.find((x) => x.card.rank === g.state.owed)`);
+      if (give) {
+        // Flicked up - a short throw at the one place it may go - it flies there.
+        await flickBoard(give, { x: 0, y: -90 });
+        gf_given++;
+      }
+      await sleep(900);
+      continue;
+    }
+    if (gf_state.mine && gf_state.n) {
+      const gf_at = await touchOf(`g.zones.mine.cards[0]`);
+      await tapBoard(gf_at.x, gf_at.y);
+      gf_asks++;
+      await sleep(900);
+    } else await sleep(400);
+  }
+  if (gf_owedSeen) break;
+}
+const gf_end = await evaluate(`({ won: ${fg}.won, lost: ${fg}.lost, mine: ${fg}.zones.myBooks.size / 4, theirs: ${fg}.zones.theirBooks.size / 4, turns: ${fg}.record.events.filter((e) => e.type === 'turn').length,
+  aiAsks: ${fg}.record.events.filter((e) => e.type === 'record' && e.name === 'ask' && e.seat === 'computer').length })`);
+check(gf_end.won !== gf_end.lost && gf_end.mine + gf_end.theirs === 13, `a whole game, played to the end: ${gf_end.mine} books to ${gf_end.theirs}, ${gf_end.won ? 'won' : 'lost'} (${gf_end.turns} turns, the computer asked ${gf_end.aiAsks} times, you ${gf_asks})`);
+check(gf_end.aiAsks > 0 && gf_end.turns > 2, 'the turns went round: the computer took its turns, asking back');
+const gf_gave = await evaluate(`${fg}.record.events.filter((e) => e.type === 'record' && e.name === 'ask' && e.seat === 'computer').reduce((n, e) => n + e.got, 0)`);
+const gf_flicked = await evaluate(`${fg}.record.events.filter((e) => e.type === 'move' && e.from === 'mine' && e.to === 'theirs' && (e.by === 'drag' || e.by === 'flick')).reduce((n, e) => n + e.count, 0)`);
+const gf_byFlick = await evaluate(`${fg}.record.events.filter((e) => e.type === 'move' && e.from === 'mine' && e.to === 'theirs' && e.by === 'flick').reduce((n, e) => n + e.count, 0)`);
+check(gf_owedSeen && gf_gave > 0 && gf_flicked === gf_gave, `asked for cards you hold, you hand them over yourself: all ${gf_gave} given by hand, none taken (${gf_flicked} handed over)`);
+check(gf_missBack, 'a flick that misses comes back to your hand - no soft lock - and the next flick up hands it over');
+check(gf_byFlick === gf_gave, `each with a short flick up: it flew the rest of the way to the computer's hand (${gf_byFlick} of ${gf_gave})`);
+check(gf_owedChecks.length > 0 && gf_owedChecks.every(Boolean), 'while you owe them, a tap asks nothing, and a card of another rank dragged over goes back');
+const gf_peeks = await evaluate(`(() => { cancelAnimationFrame(window.__peekLoop); return window.__peeks; })()`);
+check(gf_peeks.length === 0, `no card in the computer's hand ever showed you its face, flying in or not (${gf_peeks.length} did${gf_peeks.length ? ': ' + gf_peeks.slice(0, 4).join(', ') : ''})`);
+check(gf_end.won ? gf_end.mine > gf_end.theirs : gf_end.theirs > gf_end.mine, 'whoever has more books wins - and a loss is lost(), not a win');
+check(await evaluate(`${fg}.record.events.some((e) => e.type === (${gf_end.won} ? 'won' : 'lost')) && ${fg}.record.result === (${gf_end.won} ? 'won' : 'lost')`), 'the record says how it ended');
+const booksLaid = await evaluate(`(() => { const z = ${fg}.zones.theirBooks.size ? ${fg}.zones.theirBooks : ${fg}.zones.myBooks; const p = z.places(z.size).map((q) => Math.round(q.x));
+  return { squared: p.every((x, i) => i % 4 === 0 || x === p[i - 1]), apart: p.every((x, i) => i % 4 !== 0 || i === 0 || x > p[i - 1]) }; })()`);
+check(booksLaid.squared && booksLaid.apart, 'books are laid as books: each four squared, a gap between books');
+check(await until(`[...document.querySelectorAll('.felt-hud__text')].some((t) => t.textContent === 'Game over')`, 3000), 'and the screen says the game is over');
+await sleep(1500);
+await shot('31-go-fish-end');
+// (A win's banner comes once onWin's confetti has flown.)
+check(await until(`!!document.querySelector('app-scene-viewport .banner')?.textContent.match(/books to/)`, 8000), `the banner says it: "${await evaluate(`document.querySelector('app-scene-viewport .banner')?.textContent.trim()`)}"`);
+check(await evaluate(`__editor.store.lines().every((l) => l.level !== 'error')`), `no script errors (${await evaluate(`__editor.store.lines().filter((l) => l.level === 'error').map((l) => l.text).join(' | ').slice(0, 200)`)})`);
+await clickText('Stop', '.toolbar button');
+
+console.log('\nBlackjack: two decks, spawn and destroy');
+await clickText('Stop', '.toolbar button');
+await sleep(600);
+await send('Page.navigate', { url: `${host}/` });
+await until(`!!document.querySelector('app-menu-page h1')`);
+await clickText('Card Games', 'button.cat');
+await until(`[...document.querySelectorAll('.tile-name')].some((t) => t.textContent.includes('Blackjack'))`, 3000);
+await evaluate(`[...document.querySelectorAll('.tile')].find((t) => t.textContent.includes('Blackjack')).click()`);
+await sleep(200);
+await clickText('Make a Copy');
+check(await until(`__editor?.store.project()?.name === 'Blackjack' && !!__editor.viewport()?.board`, 8000), 'Blackjack opens in the editor');
+check(await evaluate(`__editor.store.scene().decks.map((d) => d.id + ':' + d.packs + ':' + d.startsIn).join(' ') === 'red:3:shoe blue:3:shoe'`), 'two decks, three packs each, both starting in the shoe');
+await evaluate(`__editor.store.select({ kind: 'deck', id: 'blue' })`);
+await sleep(2500);
+await shot('14-blackjack-deck');
+// The layout: the felt's designs and the screen over it.
+await evaluate(`window.hudButton = (text) => [...document.querySelectorAll('.felt-hud__button')].find((b) => b.textContent.trim() === text)`);
+check(await until(`document.querySelectorAll('.felt-hud.edit .felt-hud__w').length === 7`, 3000), 'the editor shows the screen\'s seven widgets over the viewport');
+check(await evaluate(`parseFloat(getComputedStyle(document.querySelector('app-scene-viewport .stage')).paddingTop) > 20`), 'laid out around the table: the stage keeps room for the top row');
+check(await evaluate(`__editor.store.scene().labels.filter((l) => l.kind === 'text' && l.arc).length === 2`), 'the rules are printed round the table in curves');
+await evaluate(`document.querySelector('.felt-hud__stat').click()`);
+check(await until(`__editor.store.selection()?.kind === 'widget' && !!document.querySelector('app-widget-details') && document.querySelector('.felt-hud__stat').classList.contains('sel')`, 3000),
+  'clicking a widget on the screen selects it, outlined, its details open');
+// A new shape, made an ellipse and centred.
+await clickText('Shape', 'app-outliner-panel .tile');
+check(await until(`__editor.store.label()?.kind === 'shape' && !!document.querySelector('#m-shape')`, 3000), 'Place › Shape puts a shape on the felt, selected');
+await evaluate(`(() => { const s = document.querySelector('#m-shape'); s.value = 'ellipse'; s.dispatchEvent(new Event('change', { bubbles: true })); })()`);
+await evaluate(`__editor.store.moveSelected(100, 100, true)`);
+await evaluate(`document.querySelector('button[title="Centre across the table"]').click()`);
+check(await until(`__editor.store.label().shape === 'ellipse' && __editor.store.label().x === 240`, 3000), 'made an ellipse, and centred across the table');
+await evaluate(`document.querySelector('button[title^="Send to the back"]').click()`);
+check(await until(`__editor.store.scene().labels[0].kind === 'shape' && __editor.store.scene().labels[0].shape === 'ellipse'`, 3000), 'sent to the back of the stack');
+await evaluate(`__editor.store.removeSelected()`);
+// A new stat on the screen, with a live value.
+await clickText('Stat', 'app-outliner-panel .tile');
+check(await until(`__editor.store.widget()?.kind === 'stat' && !!document.querySelector('#u-value')`, 3000), 'Place › Stat puts a stat on the screen, selected');
+await evaluate(`(() => { const i = document.querySelector('#u-value'); i.value = '{shoe.size * 2 +}'; i.dispatchEvent(new Event('input', { bubbles: true })); })()`);
+check(await until(`document.querySelector('app-widget-details .error')?.textContent.includes('its value')`, 3000), 'a broken template is reported on the widget');
+await evaluate(`(() => { const i = document.querySelector('#u-value'); i.value = '{shoe.size * 2}'; i.dispatchEvent(new Event('input', { bubbles: true })); i.dispatchEvent(new Event('change', { bubbles: true })); })()`);
+check(await until(`__editor.store.compiled()?.ok`, 3000), 'mended, it compiles');
+await sleep(800);
+await shot('14a-blackjack-layout');
+
+await clickText('Play', '.toolbar button');
+const bg = `__editor.viewport().session().game`;
+// Two each from a six-pack shoe (a natural settles at once, the dealer drawing on: fewer than 308 then).
+check(await until(`${bg}.zones.player.size === 2 && ${bg}.zones.dealer.size >= 2 && ${bg}.zones.shoe.size <= 308 && ${bg}.zones.shoe.size >= 300 && !${bg}.table.busy`, 15000),
+  'a six-pack shoe, shuffled: two cards each, the rest in the shoe');
+// About one deal in twenty is a natural 21, settled at once - no hand left to play. The checks below want one: deal again.
+const settled = `${bg}.state.won + ${bg}.state.lost + ${bg}.state.pushed`;
+for (let i = 0; i < 6 && await evaluate(`${settled} > 0`); i++) {
+  await evaluate(`__editor.viewport().session().newGame()`);
+  await until(`${bg}.zones.player.size === 2 && ${bg}.zones.dealer.size === 2 && !${bg}.table.busy`, 15000);
+  await sleep(600);
+}
+const mix = await evaluate(`(() => { const top = ${bg}.zones.shoe.cards.slice(-40).map((c) => c.card.deck); return { red: top.filter((d) => d === 'red').length, blue: top.filter((d) => d === 'blue').length }; })()`);
+const statsNow = `[...document.querySelectorAll('.felt-hud:not(.felt-page) .felt-hud__stat')].map((w) => w.querySelector('.cap').textContent + '=' + w.querySelector('.val').textContent).sort().join(' ')`;
+const statsOk = await until(`${statsNow} === 'Lost=0 Push=0 Score=616 Shoe=308 Won=0'`, 5000);
+if (!statsOk) console.log('    stats:', await evaluate(statsNow), '| huds:', await evaluate(`document.querySelectorAll('.felt-hud').length`));
+check(statsOk,
+  'the screen\'s stats show their live values: won, lost, pushed, the shoe, and the new one (308 × 2)');
+check(mix.red > 5 && mix.blue > 5, `the red and blue decks are shuffled together (${JSON.stringify(mix)} of the top 40)`);
+await sleep(900);
+await shot('15-blackjack-deal');
+const dealState = `[...document.querySelectorAll('.felt-hud__button')].map((b) => b.textContent.trim() + (b.disabled ? '-' : '+')).join(' ')`;
+const dealOk = await until(`hudButton('Deal').disabled && !hudButton('Stand').disabled`, 3000);
+if (!dealOk) console.log('    buttons:', await evaluate(dealState));
+check(dealOk, 'on the screen, Deal is disabled while a hand is on; Stand is not');
+await recordFx();
+await evaluate(`hudButton('Stand').click()`);
+check(await until(`${bg}.state.won + ${bg}.state.lost + ${bg}.state.pushed === 1 && !${bg}.table.busy`, 10000), 'Stand: the dealer plays and the hand is settled');
+const handFx = JSON.parse(await evaluate(`JSON.stringify(window.__fx.slice(-6))`));
+const call = handFx.find((f) => f.cls === 'felt-toast');
+check(!!call && /You win!|Bust!|Push|Dealer wins/.test(call.text) && handFx.some((f) => f.cls === 'felt-hud__float' && f.text === '+1'),
+  `and says so: a banner over the table ("${call?.text}") and the record's stat floats "+1"`);
+await shot('16-blackjack-effects');
+check(await until(`[...document.querySelectorAll('.felt-hud__stat')].filter((w) => /Won|Lost|Push/.test(w.textContent)).map((w) => +w.querySelector('.val').textContent).reduce((a, b) => a + b) === 1`, 3000),
+  'and the screen\'s record shows it, by its templates alone');
+// Run the shoe low, then Deal: the used cards are destroyed and a fresh shoe spawned.
+await evaluate(`(async () => { const g = ${bg}; await g.table.move(g.zones.shoe.cards.slice(0, -10), g.zones.tray, { instant: true }); })()`);
+await sleep(400);
+await evaluate(`hudButton('Deal').click()`);
+check(await until(`(() => { const g = ${bg}; const cards = g.table.cards;
+  return cards.length === 312 && cards.every((c) => c.card.id.includes('#')) && g.zones.player.size === 2 && !g.table.busy; })()`, 15000),
+  'a low shoe is replaced: the old 312 cards destroyed, 312 new ones spawned (ids with #) and dealt from');
+await until(`${bg}.zones.shoe.size === 308 && !${bg}.table.busy`, 5000);
+await sleep(1500);
+await shot('16-blackjack-fresh-shoe');
+const back = await evaluate(`(async () => { const g = ${bg};
+  const now = () => ({ cards: g.table.cards.length, spawned: g.table.cards.filter((c) => c.card.id.includes('#')).length });
+  const seen = [];
+  // Back past the spawn (an empty table: the old cards were destroyed), then past the destroy.
+  for (let i = 0; i < 60 && !(now().spawned === 0 && now().cards === 312); i++) {
+    if (!(await g.undo())) await new Promise((r) => setTimeout(r, 100));
+    const n = now();
+    if (!seen.length || seen[seen.length - 1].cards !== n.cards) seen.push(n);
+  }
+  return { ...now(), seen }; })()`);
+// The Deal press - the old cards destroyed, a fresh shoe spawned, the deal - is one action: one undo, no stop between.
+check(back.cards === 312 && back.spawned === 0 && back.seen.length === 1,
+  `one Undo takes back the whole Deal: the spawned shoe goes and the destroyed cards return together (${JSON.stringify(back.seen)})`);
+const again = await evaluate(`(async () => { const g = ${bg};
+  for (let i = 0; i < 60 && g.history.canRedo; i++) await g.redo();
+  return { cards: g.table.cards.length, spawned: g.table.cards.filter((c) => c.card.id.includes('#')).length }; })()`);
+check(again.cards === 312 && again.spawned === 312, `redo spawns them again, by the same ids (${JSON.stringify(again)})`);
+check(await evaluate(`__editor.store.lines().every((l) => l.level !== 'error')`), 'no script errors');
+await clickText('Stop', '.toolbar button');
+
+// --- a phone ------------------------------------------------------------------
+console.log('\non a phone');
+await viewport(412, 915, true);
+await sleep(1200);
+check(await evaluate(`document.documentElement.scrollWidth <= 412`), 'no sideways scroll at 412px');
+await shot('09-phone-editor');
+await clickText('Details', '.statusbar button');
+check(await until(`!!document.querySelector('.body.narrow .drawer.right')`, 3000), 'on a phone, Details slides over the viewport');
+await sleep(400);
+await shot('10-phone-details');
+
+console.log('');
+check(errors.length === 0, `no page errors${errors.length ? `:\n    ${[...new Set(errors)].join('\n    ')}` : ''}`);
+console.log(failures ? `\n${failures} failed` : '\nall passed');
+done(failures ? 1 : 0);

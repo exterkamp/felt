@@ -1,0 +1,16 @@
+:host { display: grid; grid-template-rows: auto minmax(0, 1fr) auto; height: 100%; background: #1e1e1e; }
+.missing { grid-row: 1 / -1; display: grid; place-content: center; gap: 12px; justify-items: center; color: var(--ue-text-2); }
+.bar { display: flex; align-items: center; gap: 4px; padding: 4px 6px; background: var(--ue-header); border-block: 1px solid var(--ue-line); }
+h1 { flex: 1; margin: 0; font-size: 12.5px; font-weight: 600; text-align: center; color: #e6e6e6; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.stage-wrap { position: relative; min-height: 0; overflow: hidden; }
+.stage { position: absolute; inset: 8px; display: flex; align-items: center; justify-content: center; touch-action: none; }
+// The same room whatever it says - two lines - so a message coming or going never moves the board.
+.status { flex: 1; text-align: center; font: 11.5px/1.4 var(--ue-mono); color: #e8e8e8; height: 2.8em; overflow: hidden;
+  display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; }
+.banner {
+  position: absolute; inset-inline-start: 50%; inset-block-start: 45%; translate: -50% -50%; z-index: 2;
+  display: grid; gap: 10px; justify-items: center; padding: 14px 22px;
+  background: rgb(26 26 26 / 0.95); border: 1px solid #000; border-block-start: 2px solid var(--ue-play); border-radius: 3px;
+  box-shadow: 0 8px 30px rgb(0 0 0 / 0.6);
+  strong { font-size: 16px; color: #fff; }
+}

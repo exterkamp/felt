@@ -1,0 +1,140 @@
+import { Component, computed, inject, signal } from '@angular/core';
+import { describeProblem } from '../../project/compile';
+import { EMPTY_SCENE, type ZoneDoc, deckSize, nameProblem as problemWith, newZone, zoneNameProblem } from '../../project/project';
+import { ACCEPTS_PRESETS, CANTAKE_PRESETS } from '../../project/presets';
+import { CodeKeys } from '../shared/code-keys';
+import { DeckDetails } from './deck-details';
+import { MarkDetails } from './mark-details';
+import { PageDetails } from './page-details';
+import { WidgetDetails } from './widget-details';
+import { ObjectScript } from './object-script';
+import { EditorStore } from './editor.store';
+
+// Details: the selected zone or label, by category, as Unreal's Details
+// panel lays out an actor. A property inspector: every keystroke applies at
+// once (the board redraws as you type), and leaving a field makes it one
+// undo step - so these are plain dense controls bound to the store, not a
+// form with a submit.
+
+type ZoneNumber = 'x' | 'y' | 'repeat' | 'gapX' | 'gapY' | 'step' | 'maxSpread' | 'fanLast' | 'fanEvery' | 'radius' | 'rotation';
+
+@Component({
+  selector: 'app-details-panel',
+  imports: [CodeKeys, ObjectScript, DeckDetails, MarkDetails, WidgetDetails, PageDetails],
+  templateUrl: './details-panel.html',
+  styleUrl: './panels.scss',
+  styles: `
+    .head { display: flex; align-items: center; gap: 6px; padding: 6px; border-block-end: 1px solid var(--ue-line); background: var(--ue-header); }
+    .head .material-symbols-outlined { color: var(--ue-text-2); }
+    .head .ue-input { font-weight: 600; }
+    .type { color: var(--ue-text-3); white-space: nowrap; }
+    .name-problem { padding: 4px 8px; background: #3a1d1b; }
+    .rule-head { display: flex; align-items: center; gap: 6px; }
+    .rule-head .sig { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+    .preset { width: auto; max-width: 9rem; flex: none; }
+    .zone-link {
+      display: flex; align-items: center; gap: 5px; font: inherit; color: var(--ue-text); text-align: start; cursor: pointer;
+      background: none; border: 0; border-block-end: 1px solid #1e1e1e; padding: 3px 6px 3px 16px;
+      &:hover { background: var(--ue-hover); }
+      .material-symbols-outlined { font-size: 15px; color: #8fa3b5; }
+    }
+  `,
+})
+export class DetailsPanel {
+  protected readonly store = inject(EditorStore);
+  protected readonly acceptsPresets = ACCEPTS_PRESETS;
+  protected readonly canTakePresets = CANTAKE_PRESETS;
+  /** The deck the selected zone starts the game holding, if any. */
+  protected readonly homeDeck = computed(() => {
+    const z = this.store.zone();
+    return z ? this.store.scene()?.decks.find((d) => d.startsIn === z.id)?.id ?? '' : '';
+  });
+  protected readonly sizeOf = deckSize;
+  protected readonly seatIndex = computed(() => this.store.scene()?.seats.findIndex((x) => x.id === this.store.seat()?.id) ?? -1);
+  protected readonly seatZones = computed(() => (this.store.scene()?.zones ?? []).filter((z) => z.owner === this.store.seat()?.id));
+  /** Why the name being typed will not do. */
+  protected readonly nameProblem = signal<string | null>(null);
+
+  protected readonly ruleProblems = computed(() => {
+    const z = this.store.zone();
+    const compiled = this.store.compiled();
+    if (!z || !compiled || compiled.ok) return { accepts: [], canTake: [] };
+    const of = (part: 'accepts' | 'canTake') => compiled.problems.filter((p) => p.zone === z.id && p.part === part).map(describeProblem);
+    return { accepts: of('accepts'), canTake: of('canTake') };
+  });
+
+  private value(event: Event): string {
+    return (event.target as HTMLInputElement).value;
+  }
+
+  protected zoneNumber(z: ZoneDoc, key: ZoneNumber, event: Event, min = -Infinity, max = Infinity): void {
+    const n = Number(this.value(event));
+    if (this.value(event) === '' || !Number.isFinite(n)) return;
+    const clamped = Math.min(max, Math.max(min, key === 'repeat' ? Math.round(n) : n));
+    this.store.updateZone(z.id, { [key]: clamped });
+  }
+
+  protected zoneText(z: ZoneDoc, key: 'label' | 'accepts' | 'canTake', event: Event): void {
+    this.store.updateZone(z.id, { [key]: this.value(event) });
+  }
+
+  protected zoneChoice<K extends 'kind' | 'facing' | 'drag' | 'fan'>(z: ZoneDoc, key: K, event: Event): void {
+    const value = this.value(event) as ZoneDoc[K];
+    // A pile fans in units, a hand in degrees: a new kind starts from its own spacing.
+    const spacing = key === 'kind' ? (({ step, maxSpread }) => ({ step, maxSpread }))(newZone(EMPTY_SCENE, value as ZoneDoc['kind'], 0, 0)) : {};
+    this.store.updateZone(z.id, { [key]: value, ...spacing }, true);
+  }
+
+  protected rename(z: ZoneDoc, event: Event): void {
+    const name = this.value(event);
+    const scene = this.store.scene();
+    const problem = scene ? problemWith(name, scene, z, 'A zone', this.store.project()?.pages) : null;
+    this.nameProblem.set(problem ?? null);
+    if (!problem) this.store.updateZone(z.id, { id: name });
+  }
+
+  /** Writes a ready-made rule into the zone's rule, as one undo step. */
+  protected preset(z: ZoneDoc, part: 'accepts' | 'canTake', event: Event): void {
+    const select = event.target as HTMLSelectElement;
+    const chosen = (part === 'accepts' ? ACCEPTS_PRESETS : CANTAKE_PRESETS)[Number(select.value)];
+    select.value = '';
+    if (chosen) this.store.updateZone(z.id, { [part]: chosen.code }, true);
+  }
+
+  protected owner(z: ZoneDoc, event: Event): void {
+    const owner = this.value(event);
+    this.store.updateZone(z.id, owner ? { owner } : { owner, hidden: false }, true);
+  }
+
+  /** A name for `self`: applied once it will do, else the problem shown. */
+  private named(self: object | null, name: string, apply: () => void, allowEmpty = false): void {
+    const scene = this.store.scene();
+    if (!scene || !self) return;
+    const problem = allowEmpty && !name ? undefined : problemWith(name, scene, self, 'It', this.store.project()?.pages);
+    this.nameProblem.set(problem ?? null);
+    if (!problem) apply();
+  }
+
+  protected buttonName(id: string, event: Event): void {
+    const name = this.value(event).trim();
+    this.named(this.store.button(), name, () => this.store.updateButton(id, { name }));
+  }
+
+  protected seatName(id: string, event: Event): void {
+    const name = this.value(event).trim();
+    this.named(this.store.seat(), name, () => this.store.updateSeat(id, { id: name }));
+  }
+
+  protected buttonNumber(id: string, key: 'x' | 'y' | 'width' | 'height', event: Event): void {
+    const n = Number(this.value(event));
+    if (this.value(event) === '' || !Number.isFinite(n)) return;
+    const min = key === 'width' ? 20 : key === 'height' ? 16 : -Infinity;
+    this.store.updateButton(id, { [key]: Math.max(min, n) });
+  }
+
+  protected toHex(color: string): string {
+    if (/^#[0-9a-f]{6}$/i.test(color)) return color;
+    if (/^#[0-9a-f]{3}$/i.test(color)) return `#${[...color.slice(1)].map((c) => c + c).join('')}`;
+    return '#7fae86';
+  }
+}

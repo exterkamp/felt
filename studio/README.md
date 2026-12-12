@@ -1,0 +1,363 @@
+# felt studio
+
+Make a card game in the browser, on felt: lay out the table, script its
+rules, play it, and keep it as one project file. Klondike (solitaire),
+Crazy Eights (you against the computer) and Blackjack (a two-colour shoe,
+spawned fresh) ship as examples made entirely in the studio.
+
+An Angular 22 app (Material 3, NgRx SignalStore, zoneless) in its own
+workspace here, compiling the engine straight from `../src` (tsconfig `paths`)
+so engine and editor change together.
+
+```sh
+cd studio && npm install
+# from the felt repo root:
+devrun up --name felt-studio --port-env PORT -- studio/scripts/serve.sh
+node studio/scripts/smoke.mjs --host=$(devrun url felt-studio)   # Node 24; real Chrome + SwiftShader
+cd studio && npm run build:player                                 # the player exports carry (serve.sh keeps it built)
+cd studio && npx ng test --watch=false                            # unit specs
+```
+
+## Layout
+
+- `src/project/` - the project format (plain JSON: scenes, zones, labels, script
+  source), its storage in IndexedDB and as `.felt.json` files, the script
+  compiler, and the examples. No Angular.
+- `src/runtime/` - a scene made real on a felt `Table`: zones, felt paint, the
+  script API, hooks, undo. No Angular.
+- `src/app/` - the studio, laid out after Unreal Editor - dense, dark grey,
+  utilitarian:
+  - `menu/` - the Project Browser: categories, a grid of project tiles with
+    layout thumbnails, the chosen one's details, New Project along the bottom.
+  - `editor/` - menu bar and toolbar (Play/Stop); a left drawer (Place,
+    Scenes, Outliner); the centre's documents (Viewport, Script) over a
+    collapsible Output Log; a right drawer (Details, World Settings,
+    Reference); a status bar with the drawer toggles. Drawers and the log
+    resize and close, and the layout is kept in localStorage. On a phone the
+    drawers slide over the viewport. `EditorStore` holds the project, the
+    selection, undo, saving and the log.
+  - `play/` - a game on its own page.
+
+Material is used for dialogs, menus, tooltips and snack bars. Property rows
+are plain dense controls (`.ue-input`, `.ue-select`, `.ue-btn` in
+`styles.scss`): a mat-form-field cannot get to a 22px row.
+
+## How a game is made
+
+A scene is a board with:
+
+- **zones** - piles and hands; a zone can have copies (`column` ×7). Each has
+  its layout, an owner seat (and whether only the owner sees its faces), and
+  two rule snippets, `accepts` and `canTake`, with presets to start from.
+  Rules judge the *player*; the script's `move()` is not checked (`canMove()`
+  asks a rule).
+- **labels** - what is painted on the felt: words (any of four fonts, bold,
+  letter-spaced, or curved round a circle - `arc`), shapes (a box, ellipse
+  or line, outlined, dashed or filled) and pictures (an SVG or PNG kept in
+  the project as a data URL). Each is turned (`angle`) and faded
+  (`opacity`), and they lie under the cards in their list's order (Arrange
+  sends one back or brings it forward). A named one is the script's to
+  change (`score.text = ...`). Dragging anything near the table's centre
+  lines catches it there (alt: don't).
+- **the screen** (`hud`) - widgets over the game, not on the felt: text,
+  stats (a caption and a big number) and buttons, in nine docks (the
+  corners, the edges' middles, the centre) where they flow in order. Their
+  words are templates - `Moves {state.moves}`, `{home()} / 52` - kept up to
+  date by themselves (after every event, and a quiet look four times a
+  second for what async code changes). Plain DOM (`runtime/hud.ts`): crisp,
+  real buttons, laid out by the browser. Laid out *around* the table (the
+  default), the board is fitted between its top and bottom rows; *over* it,
+  it covers the table's edges.
+- **buttons** - painted on the felt; pressing one calls `onPress(button)`.
+- **pages** (project-wide) - the game's menus and screens: a main menu, the
+  rules, a pause menu, a game-over page. Widgets in docks, like the screen,
+  over a backdrop (dim, solid or clear); while one is open the table cannot
+  be touched. A button's **action** names where it goes: a page to show,
+  its own page to close, or a scene to play, dealt afresh (the scene in play
+  too: that is a new game) - no script needed; scripts have
+  `showPage(page)`, `hidePage()`, `goto('scene')`, and pages have
+  `onShow`/`onHide`. The project opens on a page only if one is chosen
+  (nothing is dealt till it says), and a scene shows one when won only if it
+  names one; otherwise the banner. Pages compile with every scene, so their templates and scripts see
+  the scene in play; their names are kept free in every scene.
+- **the flow** (the Flow tab, `project/flow.ts`) - the start, every page and
+  every scene as a graph, linked by everything that moves a player between
+  them: the start, buttons' actions (show a page, play a scene), scenes'
+  won pages, and
+  **script links**. A script's `showPage(…)` / `goto(…)` works only along a
+  script link (`scene.links`, `page.links`) from the scene in play or a page
+  open over it; otherwise it does nothing and the log says which link to
+  add. So the graph is exact - nothing is read out of script text - and
+  every way a player can move is an edge. Drag from a port to a node to
+  link (every node has a "+ script link" port); drop on empty space for a
+  new page, linked; Delete unlinks the selected link. Laid out in columns by
+  steps from the start (links back curve round); nodes dragged elsewhere
+  keep their place (`project.flow`).
+- **seats** - who plays, in turn order, each a person or the computer. The
+  scene declares whose turn comes first (none: nobody may play, and it
+  says so) and whose eyes the screen is for hidden zones (a seat's, or
+  whoever's turn it is). With seats, only the seat whose turn it is may
+  touch cards, and only its own zones and everyone's; `nextTurn()` passes;
+  a computer seat plays by its own `aiTurn()` - one undo step, undo never
+  stops in one - and one without is an error at its turn, not a fallback.
+- **decks** - named (`pack`, `red`, `shoe`), each with its packs, ranks and
+  suits, its own look (theme and back colour - the engine's
+  `TableOptions.styleOf`), the zone it starts in (decks sharing a zone are
+  shuffled together), and a script (`onEmpty`). Card ids carry their deck:
+  `red/spades-A`, `red/spades-A~2`; `card.deck` is its name. Scripts deal a
+  deck again (`red.cards()`), make a whole new set (`red.fresh()`), spawn one
+  card (`spawn({ suit, rank }, zone, { deck })` - the deck always named, or
+  a copy of a card, of its deck) and take cards out of play
+  (`destroy(cards)`). Spawned cards get ids never used before (`#n`); the
+  engine's Table remembers every card it has made, so undo and redo can take
+  them away and make them again.
+
+**Scripts.** The scene has a script - the deal, the win, and helpers
+everything shares: `setup`, `onTap`, `onPress`, `onMove`, `onTurn`, `aiTurn`,
+`isWon`, `onWin`. So can every zone (`onTap`, `onEnter`, `onLeave`), label
+(`onTap`), button (`onPress`) and seat (`onTurn`, `aiTurn` - each computer
+seat its own brain). An object's script is compiled as a function inside the
+scene's (`project/compile.ts`): it sees the API, every named thing, the scene
+script's helpers and `state`, and `self`; its hook names do not collide with
+anyone else's. The object's hook runs first, then the scene's, unless the
+object's returned `true`. The hook catalogue is `project/hooks.ts` - the
+compiler, runtime, Details and Reference all read it. Object scripts open as
+document tabs beside the Viewport. Zones, named labels, buttons and seats
+share one namespace. The editor's Reference tab lists everything.
+
+## Exporting a game
+
+The Build tab (File › Build the Game…) holds a project's build settings -
+title, description, version, the surround (the table's felt to the screen's
+edges, following the scene in play, or a colour), the player's status line, undo
+keys and full-screen button, the desktop window and app id - and exports:
+
+- **Web build** (`<game>-web.zip`): `index.html`, `start.js`, `game.js` (the
+  project, and every scene's scripts compiled to code), `player.js`, and the
+  art and fonts it uses with their licences. Relative paths, so it works on
+  any static host at any path; a strict content security policy - no eval,
+  no inline script. Open it from a host, not from disk (browsers will not
+  load modules from file://).
+- **Desktop app** (`<game>-desktop.zip`): the web build in `game/`, an
+  Electron main process serving it on `app://`, and a package.json with
+  Electron and electron-builder pinned: `npm install`, `npm start`,
+  `npm run dist` for an installer (built on, and for, the system it runs on).
+
+The export is made in the browser (`app/shared/export-build.ts`, the pure
+parts in `project/export.ts` and `project/zip.ts`). `player.js` is the
+framework-free player (`src/player/main.ts`, on `runtime/session.ts`),
+built by `scripts/build-player.mjs` - with the studio (`npm run build`),
+and kept rebuilt while `scripts/serve.sh` runs - into `public/player/`
+(ignored), with `files.json`, the list of art and fonts an export may take.
+A project with any problem - a script that does not compile, a reference to
+nothing - cannot be exported. The smoke test exports Klondike, unzips it
+with Python, serves it under a path and plays it; `scripts/check-desktop.mjs`
+runs an exported desktop app in real Electron under Xvfb.
+
+## The UI theme
+
+A game's screen and pages are drawn in one theme (`project/ui-theme.ts`, the
+project's `theme`): tokens (a heading and a body font, muted words, the page
+backdrop, corners, shadow) and named styles, each for one kind of widget -
+buttons, stats, texts - setting its font, size, weight, capitals, letter
+spacing, words, fill, border, corners, padding and shadow. A widget names
+its style (`style`, an id) and may have a colour of its own over it
+(`accent`: a button's fill, a stat's number) - nothing else about its look
+is its own, so change a style and every widget in it, in every scene and
+page, changes with it. `styleDeclarations()` turns a style into CSS, and
+the game, the viewport, the Devices previews and the UI Design tab all draw
+with it; the HUD's stylesheet (`HUD_CSS`) is structure only.
+
+**UI Design** (a document tab) lists the styles with how many widgets use
+each, shows the selected one on the scene's felt in every state (normal,
+hover, pressed, disabled, focused), every style together and a sample page,
+and edits it or the theme. A preset (Felt, Clean, Casino) replaces the whole
+theme in one undo step, keeping the project's own extra styles. A style in
+use cannot be deleted - the log names its widgets - and a widget naming a
+style that is missing, or of another kind, is a project problem.
+
+## Effects
+
+Effects are what a play sets off that is not part of the game: words
+rising off a card or a stat, a banner over the table, a zone lit for a
+moment. They are styles in the theme too - floats, banners and glows -
+each with how it plays (how long, how far a float rises, where a banner
+goes, a glow's shape and spread), edited and played in the UI Design tab.
+
+- **From a script:** `float('+1', to, 'gain')` (off a zone, a card or a
+  point), `banner('You win!', 'callout')`, `glow(zones.stock, 'flash')`.
+  The style is always named; one that is missing, or of another kind, is
+  said in the Output Log.
+- **With no script:** a stat names a float style for its rise and one for
+  its fall (On Rise / On Fall in its Details), and floats "+1" or "-3"
+  off itself when its number changes.
+- **Not undone:** effects are never in the undo history, and dealing, undo
+  and redo set none off - putting the table back is not a play.
+
+Floats and banners on the table are the engine's toasts (`toastsOf(board)`,
+whose `style` option takes the theme style's CSS); glows are its highlights
+(`highlights(board).flash`); a stat's float is drawn over the screen
+(`floatOff` in `runtime/hud.ts`). A style a script quotes counts as used,
+so it cannot be deleted while the script names it.
+
+## Particles
+
+A project's particle effects (`particles`, `project/particles.ts`) are the
+engine's `ParticleEffect`s, named: a shape (dot, spark, star, square, ring,
+confetti, heart, diamond), how many and over how long, their life, speed,
+direction and spread, gravity, drag, spin, flutter, size and opacity from
+start to end, colours, and how much they glow (additive). The **Particles**
+tab edits them on a felt board of its own, playing the one picked over and
+over (and wherever the felt is clicked); new ones start from presets
+(confetti, sparkle, sparks, fireworks, dust, coins, hearts, rings). Scripts
+let one out by its name - `burst(to, 'confetti')`, at a zone, a card or a
+point - and can `await` it: Klondike's `onWin` awaits its confetti, and the
+won page opens once `onWin` is done. An effect a script names cannot be
+deleted. The engine's side is `src/scene/particles.ts`: each particle is
+rolled once and its place is a closed form of time (drag, gravity,
+flutter), drawn as tinted sprites of one shared picture per shape; with
+`prefers-reduced-motion` a few appear and fade, still.
+
+## Player options
+
+`options` are what the player may set - Klondike's Draw (one or three) and
+Hand (stock on the left or the right). Each has a name scripts read
+(`options.draw`), a title, its choices (a value and what the player reads),
+and what it starts as; the player's choice is kept in their browser by the
+game's id (`playerOptions` in `runtime/session.ts`). A **Choice** widget on
+a page shows an option's choices and sets it; `setOption(name, value)` does
+too; the scene's `onOption({ name, value })` hears it. A scene can be
+**mirrored** by an option (World Settings › Table › Mirrored): laid out
+left for right while it has a value - zones, labels and felt buttons, repeats
+the other way, fans turned round; a zone declared not to (Details ›
+Mirrors - Klondike's columns) stays where it is - and turned round live when it changes:
+the game plays on a copy of the scene, `mirrorScene` turns it (twice is as
+it was), every zone is reshaped and its cards follow. An option a choice
+sets, a scene is mirrored by, or a script reads cannot be deleted.
+
+A pile can fan only its last few cards (`fanLast`, Details › Fan Only Last):
+a draw-three waste shows its last three, the rest squared under them.
+
+## Turns, a computer, and losing
+
+**Go Fish** (Card Games templates) is the turn-based example: two seats, you
+and the computer, in turn order (World Settings › Turns), the computer's
+hand hidden from you. On your turn you tap a card in your hand to ask for
+its rank - the scene's `onTap` calls `ask(you, rank)`; given cards you go
+again, else you go fish, and only fishing your wish keeps the turn
+(`nextTurn()` passes it). The computer's seat has its own script: `aiTurn`
+asks - first for ranks you have been heard asking for (it remembers them in
+`state`), else the rank it holds most of - as long as it may, then
+`nextTurn()`. A computer's turn is one undo step: undo goes back past it.
+Books of four are laid on a pile fanned in groups (`fanEvery: 4`, Details ›
+Fan In Groups Of: four squared, a gap between books). When every book is
+made, `win(message)` or `lose(message)` ends it: `lose` is a game lost - a
+`lost` event, the record's `result`, the scene's `onLose`, the banner - and
+final (undo does not take it back). Crazy Eights now loses with it when the
+computer goes out first.
+
+## Events and statistics
+
+Every game records everything that happens in it, in order
+(`project/stats.ts` lists every kind and its fields): `game` (dealt),
+`pickup`, `move` (with `by`: drag, flick, tap - a player's - or api, a
+script's), `refuse`, `flip`, `tap`, `spawn`, `destroy`, `undo` and `redo`
+(with how many steps), `turn`, `press`, `page`, `option`, `state` (a number
+in `state` changing: `key`, `from`, `to`, `delta` - points scored), `won`
+(`duration`, `moves`), and a script's own: `record('bonus', { points: 5 })`.
+Events are history: undo does not unrecord a move; an undo is an event.
+Dealing, undo and redo putting the table back are not plays and change no
+`state` numbers' events. The scene's `onEvent(event)` hears each as it is
+recorded.
+
+Each game - its scene, deal, start, end, whether it was won, and every event
+- is kept in the browser's IndexedDB by the project's id
+(`runtime/records.ts`), saved as it goes: the editor's Play, the play page
+and exported games record; a Devices preview does not (its page says it is
+one). **Statistics** are declared over the events (the project's `stats`):
+a name, the event, a measure - how many, the total of a number, the least,
+the most, the last - and optionally one field that must have a value
+("`move` where `by` is `drag`"). Scripts and templates read `stats.name`
+(this game) and `allTime.name` (every game kept, worked out from their
+events - a statistic declared today counts last week's games). The
+**Statistics** tab declares them and shows the game in play's events live,
+every game kept with every statistic, and every kind of event. A statistic
+a script or template reads cannot be deleted. A **Statistics** widget (Place ›
+Statistics) shows them to the player: a table of the statistics it names,
+in its order, with this game's value, every game's, or both - Klondike's
+Statistics page, from its main menu and its pause menu. (A page's middle
+scrolls when what is in it is taller than the screen.) Klondike's menus show its
+record: `{allTime.played} played · {allTime.wins} won · fastest
+{clock(allTime.fastest)}`.
+
+## The deal is seen
+
+A board waits for card art before it draws a card (`waitForArt`), so a deal
+run while faces are still being painted - a first load, a deck not drawn
+before - plays unseen and the cards appear already dealt. `newGame` waits
+for the engine's `cardsRevealed(board, cards)` (every card drawn, at most
+ten seconds, said in the log if longer) before `setup()` deals.
+
+## Undo
+
+One player action is one undo step: a tap, a drop, a press of a felt or
+screen button - with everything its hooks do, awaits and all, every hook
+those set off, and the turn passed. The engine's `History.group(…, { join })`
+makes the drop or tap that started it the step's first move; the runtime
+(`runtime/game.ts`, `action()`) keeps the group open until the script's
+work goes quiet - the hooks' promises, and the script's own `move`, `flip`,
+`spawn`, `destroy` and `wait` even when a hook starts them without returning
+them, settled, and a macrotask later nothing new started. While an action
+is under way the table takes no more input, undo waits, and a computer's
+turn waits to begin; a computer's turn is a step of its own, and undo never
+stops inside one. A screen button can be an Undo or Redo (its action),
+disabled when there is nothing to undo or redo.
+
+## Trying it on every screen
+
+The Devices tab plays the game on several screens at once - phones,
+tablets, laptops, either way up, or a custom size - all at one scale, so
+their sizes compare truly. Each is the exported player itself (the same
+`player.js`, page and CSS an export ships), in an iframe of that size, so
+the page sees a real 390 x 844 screen; only its loading differs (a `<base>`
+for the art and fonts, the game from a blob: URL, so the preview's policy
+allows blob: scripts). Each is playable. Check Layouts looks at every
+device's page as it is and says what does not fit: the board or a widget
+off the screen, the screen covering the board (laid out around it), buttons
+under 44px, cards drawn under 40px. Previews reload as you edit. Which
+devices are shown is an editor preference, kept in this browser, not in
+the project (`app/shared/device-preview.ts`, `app/editor/devices-panel.ts`).
+
+## Nothing implicit
+
+Everything that shapes a game is declared, and visible where it is
+declared: where the game opens, where every button goes, where a script
+may go, whose turn is first, whose eyes the screen is, which deck a card is
+of, where a deck starts. Nothing is inferred (no reading script text for
+links, no "the first one" by default, no fallback hooks). Every reference
+names something that exists (`projectProblems`): deleting a page or scene
+takes away what led to it and says so in the log; a file with a reference
+to nothing is refused, never mended.
+
+## Notes
+
+- `public/cards` and `public/fonts` are symlinks into `../assets`; angular.json
+  sets `followSymlinks`, since asset inputs must be inside the workspace.
+- `noPropertyAccessFromIndexSignature` is off: it would apply to the engine's
+  own source, which is compiled here too.
+- The theme is dark-only with `theme-type: dark`, so Material emits plain
+  colours rather than `light-dark()` - the local headless Chrome (100)
+  cannot read `light-dark()`, and with it every Material colour vanished.
+- Hands fan in **degrees** (`step`, `maxSpread`), piles in board units.
+- A `<select>` whose options come from `@for` must mark the chosen option
+  with `[selected]`: a `[value]` on the select is applied before the options
+  exist and is lost.
+- A new script API name can break a saved script that declares the same
+  name (it did: `show`, which Crazy Eights and Blackjack both define, became
+  `showPage`). Prefer specific names for new API.
+- Nothing a game says may move its board: the status line has a fixed height
+  (two lines, longer cut short), the room kept for the screen's rows never
+  shrinks while the screen keeps its size, and a live template shows nothing
+  until its first value - never its `{braces}`, which would wrap a row.
+- Hidden zones use the engine's `CardSprite.setDisplayFace(false)`: the
+  card's own `faceUp` is untouched, so the owner and the script still see it.

@@ -1,0 +1,28 @@
+@if (missing()) {
+  <div class="missing">
+    <p>There is no such project in this browser.</p>
+    <a class="ue-btn primary" routerLink="/">Back to Projects</a>
+  </div>
+} @else if (project(); as p) {
+  <header class="bar">
+    <a class="ue-btn flat" [routerLink]="['/edit', p.id]"><span class="material-symbols-outlined" aria-hidden="true">arrow_back</span>Edit</a>
+    <h1>{{ p.name }}</h1>
+    @if (session(); as s) {
+      <button class="ue-btn" type="button" [disabled]="!s.canUndo()" (click)="s.undo()"><span class="material-symbols-outlined" aria-hidden="true">undo</span>Undo</button>
+      <button class="ue-btn" type="button" [disabled]="!s.canRedo()" (click)="s.redo()"><span class="material-symbols-outlined" aria-hidden="true">redo</span>Redo</button>
+      <button class="ue-btn primary" type="button" (click)="s.newGame()"><span class="material-symbols-outlined" aria-hidden="true">refresh</span>New Game</button>
+    }
+  </header>
+  <div class="stage-wrap">
+    <div class="stage felt-stage" #stage></div>
+    @if (session()?.won(); as message) {
+      <div class="banner" role="status">
+        <strong>{{ message }}</strong>
+        <button class="ue-btn primary" type="button" (click)="session()!.newGame()">Play Again</button>
+      </div>
+    }
+  </div>
+  <footer class="bar">
+    <output class="status" aria-live="polite">{{ problem() ?? session()?.status() }}</output>
+  </footer>
+}

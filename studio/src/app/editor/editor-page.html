@@ -1,0 +1,213 @@
+@if (store.missing()) {
+  <div class="missing">
+    <p>There is no such project in this browser.</p>
+    <a class="ue-btn primary" routerLink="/">Back to Projects</a>
+  </div>
+} @else if (store.project(); as project) {
+  <!-- Menu bar -->
+  <header class="menubar">
+    <a class="logo" routerLink="/" (click)="store.saveNow()" matTooltip="Projects" matTooltipShowDelay="400" aria-label="felt studio: back to projects">
+      <span class="mark" aria-hidden="true">◆</span>
+    </a>
+    <button class="menu" type="button" [matMenuTriggerFor]="fileMenu">File</button>
+    <button class="menu" type="button" [matMenuTriggerFor]="editMenu">Edit</button>
+    <button class="menu" type="button" [matMenuTriggerFor]="windowMenu">Window</button>
+    <button class="menu" type="button" (click)="showTab('reference')">Help</button>
+    <span class="spacer"></span>
+    <label for="project-name" class="visually-hidden">Project name</label>
+    <input id="project-name" class="name" [value]="project.name" (input)="store.rename($any($event.target).value)" (change)="store.commit()"
+      autocomplete="off" spellcheck="false" />
+  </header>
+  <mat-menu #fileMenu="matMenu">
+    <button mat-menu-item type="button" (click)="addScene()">New Scene…</button>
+    <button mat-menu-item type="button" (click)="store.commit(); store.saveNow()">Save <span class="kbd">Ctrl+S</span></button>
+    <mat-divider />
+    <button mat-menu-item type="button" (click)="exportFile()">Export Project File…</button>
+    <button mat-menu-item type="button" (click)="showTab('build')">Build the Game…</button>
+    <button mat-menu-item type="button" (click)="playAlone()">Play in Its Own Page</button>
+    <mat-divider />
+    <a mat-menu-item routerLink="/" (click)="store.saveNow()">Back to Projects</a>
+  </mat-menu>
+  <mat-menu #editMenu="matMenu">
+    <button mat-menu-item type="button" [disabled]="!store.canUndo()" (click)="undo()">Undo <span class="kbd">Ctrl+Z</span></button>
+    <button mat-menu-item type="button" [disabled]="!store.canRedo()" (click)="redo()">Redo <span class="kbd">Ctrl+Shift+Z</span></button>
+    <mat-divider />
+    <button mat-menu-item type="button" [disabled]="!store.selection()" (click)="store.duplicateSelected()">Duplicate <span class="kbd">Ctrl+D</span></button>
+    <button mat-menu-item type="button" [disabled]="!store.selection()" (click)="store.removeSelected()">Delete <span class="kbd">Del</span></button>
+  </mat-menu>
+  <mat-menu #windowMenu="matMenu">
+    <button mat-menu-item type="button" (click)="toggleDrawer('left')">{{ leftOpen() ? '✓ ' : '' }}Outliner</button>
+    <button mat-menu-item type="button" (click)="toggleDrawer('right')">{{ rightOpen() ? '✓ ' : '' }}Details</button>
+    <button mat-menu-item type="button" (click)="store.setLogOpen(!store.logOpen())">{{ store.logOpen() ? '✓ ' : '' }}Output Log</button>
+    <mat-divider />
+    <button mat-menu-item type="button" (click)="store.setDoc('script')">Scene Script</button>
+    <button mat-menu-item type="button" (click)="store.setDoc('flow')">Flow</button>
+    <button mat-menu-item type="button" (click)="store.setDoc('devices')">Devices</button>
+    <button mat-menu-item type="button" (click)="store.setDoc('ui')">UI Design</button>
+    <button mat-menu-item type="button" (click)="store.setDoc('particles')">Particles</button>
+    <button mat-menu-item type="button" (click)="store.setDoc('stats')">Statistics</button>
+    <button mat-menu-item type="button" (click)="showTab('world')">World Settings</button>
+  </mat-menu>
+
+  <!-- Main toolbar -->
+  <div class="toolbar" role="toolbar" aria-label="Main">
+    <button class="ue-btn flat icon" type="button" (click)="store.commit(); store.saveNow()" aria-label="Save" matTooltip="Save (Ctrl+S)" matTooltipShowDelay="400">
+      <span class="material-symbols-outlined" aria-hidden="true">save</span></button>
+    <button class="ue-btn flat icon" type="button" [disabled]="!store.canUndo()" (click)="undo()" aria-label="Undo" matTooltip="Undo (Ctrl+Z)" matTooltipShowDelay="400">
+      <span class="material-symbols-outlined" aria-hidden="true">undo</span></button>
+    <button class="ue-btn flat icon" type="button" [disabled]="!store.canRedo()" (click)="redo()" aria-label="Redo" matTooltip="Redo (Ctrl+Shift+Z)" matTooltipShowDelay="400">
+      <span class="material-symbols-outlined" aria-hidden="true">redo</span></button>
+    <span class="sep" aria-hidden="true"></span>
+    <span class="material-symbols-outlined dim" aria-hidden="true">landscape</span>
+    <select class="ue-select scene" aria-label="Scene" (change)="switchScene($any($event.target).value)">
+      @for (s of project.scenes; track s.id) {
+        <option [value]="s.id" [selected]="s.id === store.scene()?.id">{{ s.name }}{{ s.id === project.start ? ' ★' : '' }}</option>
+      }
+    </select>
+    <span class="spacer"></span>
+    @if (store.playing()) {
+      <button class="ue-btn flat stop" type="button" (click)="togglePlay()" matTooltip="Stop (Ctrl+Enter)" matTooltipShowDelay="400">
+        <span class="material-symbols-outlined" aria-hidden="true">stop</span>Stop</button>
+    } @else {
+      <button class="ue-btn play" type="button" (click)="togglePlay()" matTooltip="Play (Ctrl+Enter)" matTooltipShowDelay="400">
+        <span class="material-symbols-outlined" aria-hidden="true">play_arrow</span>Play</button>
+      <label class="visually-hidden" for="play-from">Play from</label>
+      <select id="play-from" class="ue-select play-from" (change)="store.setPlayFrom($any($event.target).value)"
+        matTooltip="What Play plays: the game from its start (its start scene, its opening page) - or this scene, dealt" matTooltipShowDelay="400">
+        <option value="start" [selected]="store.playFrom() === 'start'">From the start</option>
+        <option value="scene" [selected]="store.playFrom() === 'scene'">This scene</option>
+      </select>
+    }
+    <button class="ue-btn flat icon" type="button" (click)="playAlone()" aria-label="Play in its own page" matTooltip="Play in its own page" matTooltipShowDelay="400">
+      <span class="material-symbols-outlined" aria-hidden="true">open_in_new</span></button>
+    <span class="spacer"></span>
+    <button class="ue-btn flat" type="button" (click)="exportFile()" matTooltip="Download the project as a file" matTooltipShowDelay="400">
+      <span class="material-symbols-outlined" aria-hidden="true">download</span><span class="export-label">Export</span></button>
+  </div>
+
+  <!-- Body -->
+  <div class="body" [style.grid-template-columns]="columns()" [class.narrow]="narrow()">
+    @if (leftOpen()) {
+      <aside class="drawer left" aria-label="Outliner">
+        <div class="tabs">
+          <span class="tab active"><span class="material-symbols-outlined" aria-hidden="true">account_tree</span>Outliner</span>
+          <span class="spacer"></span>
+          <button class="ue-btn flat icon" type="button" (click)="toggleDrawer('left')" aria-label="Close the outliner">
+            <span class="material-symbols-outlined" aria-hidden="true">close</span></button>
+        </div>
+        <app-outliner-panel class="drawer-body" (sceneChosen)="switchScene($event)" (addScene)="addScene()" />
+      </aside>
+      @if (!narrow()) {
+        <div class="splitter v" role="separator" aria-orientation="vertical" aria-label="Resize the outliner" tabindex="0"
+          (pointerdown)="split($event, 'leftW')" (keydown)="splitKey($event, 'leftW')"></div>
+      }
+    }
+
+    <main class="center" [style.grid-template-rows]="rows()">
+      <div class="tabs docs" role="tablist" aria-label="Documents">
+        @let active = store.activeDoc();
+        <button class="tab" type="button" role="tab" [class.active]="active === 'viewport'" [attr.aria-selected]="active === 'viewport'" (click)="store.setDoc('viewport')">
+          <span class="material-symbols-outlined" aria-hidden="true">videocam</span>Viewport</button>
+        <button class="tab" type="button" role="tab" [class.active]="active === 'devices'" [attr.aria-selected]="active === 'devices'" (click)="store.setDoc('devices')">
+          <span class="material-symbols-outlined" aria-hidden="true">devices</span>Devices</button>
+        <button class="tab" type="button" role="tab" [class.active]="active === 'ui'" [attr.aria-selected]="active === 'ui'" (click)="store.setDoc('ui')">
+          <span class="material-symbols-outlined" aria-hidden="true">palette</span>UI Design</button>
+        <button class="tab" type="button" role="tab" [class.active]="active === 'particles'" [attr.aria-selected]="active === 'particles'" (click)="store.setDoc('particles')">
+          <span class="material-symbols-outlined" aria-hidden="true">auto_awesome</span>Particles</button>
+        <button class="tab" type="button" role="tab" [class.active]="active === 'stats'" [attr.aria-selected]="active === 'stats'" (click)="store.setDoc('stats')">
+          <span class="material-symbols-outlined" aria-hidden="true">query_stats</span>Statistics</button>
+        <button class="tab" type="button" role="tab" [class.active]="active === 'flow'" [attr.aria-selected]="active === 'flow'" (click)="store.setDoc('flow')">
+          <span class="material-symbols-outlined" aria-hidden="true">account_tree</span>Flow</button>
+        <button class="tab" type="button" role="tab" [class.active]="active === 'script'" [attr.aria-selected]="active === 'script'" (click)="store.setDoc('script')">
+          <span class="material-symbols-outlined" aria-hidden="true">code</span>Scene Script
+          @if (problemParts().has('script')) { <span class="dot" title="This script has problems"></span> }
+        </button>
+        @for (d of store.docs(); track d.kind + ':' + d.id) {
+          @let key = d.kind + ':' + d.id;
+          <span class="tab closable" role="presentation" [class.active]="active === key">
+            <button type="button" class="open" role="tab" [attr.aria-selected]="active === key" (click)="store.setDoc($any(key))"
+              [matTooltip]="'The ' + d.kind + ' ' + d.name + '\'s own script'" matTooltipShowDelay="400">
+              <span class="material-symbols-outlined" aria-hidden="true">data_object</span>{{ d.name }}
+              @if (problemParts().has(key)) { <span class="dot" title="This script has problems"></span> }
+            </button>
+            <button type="button" class="close" [attr.aria-label]="'Close ' + d.name + '\'s script'" (click)="store.closeDoc(key)">
+              <span class="material-symbols-outlined" aria-hidden="true">close</span>
+            </button>
+          </span>
+        }
+      </div>
+      <div class="doc">
+        <!-- The viewport stays alive under a script: its board is not rebuilt each switch. -->
+        <app-scene-viewport class="fill" [class.hidden]="active !== 'viewport'" />
+        @if (active === 'flow') { <app-flow-panel class="fill" /> }
+        @else if (active === 'devices') { <app-devices-panel class="fill" /> }
+        @else if (active === 'ui') { <app-ui-design-panel class="fill" /> }
+        @else if (active === 'particles') { <app-particles-panel class="fill" /> }
+        @else if (active === 'stats') { <app-stats-panel class="fill" /> }
+        @else if (active !== 'viewport') { <app-script-panel class="fill" [target]="active" /> }
+      </div>
+      @if (store.logOpen()) {
+        <div class="splitter h" role="separator" aria-orientation="horizontal" aria-label="Resize the output log" tabindex="0"
+          (pointerdown)="split($event, 'logH')" (keydown)="splitKey($event, 'logH')"></div>
+        <section class="log" aria-label="Output Log">
+          <div class="tabs">
+            <span class="tab active"><span class="material-symbols-outlined" aria-hidden="true">terminal</span>Output Log</span>
+            <span class="spacer"></span>
+            <button class="ue-btn flat icon" type="button" (click)="store.setLogOpen(false)" aria-label="Close the output log">
+              <span class="material-symbols-outlined" aria-hidden="true">close</span></button>
+          </div>
+          <app-output-log class="drawer-body" />
+        </section>
+      }
+    </main>
+
+    @if (rightOpen()) {
+      @if (!narrow()) {
+        <div class="splitter v" role="separator" aria-orientation="vertical" aria-label="Resize the details" tabindex="0"
+          (pointerdown)="split($event, 'rightW')" (keydown)="splitKey($event, 'rightW')"></div>
+      }
+      <aside class="drawer right" aria-label="Details">
+        <div class="tabs" role="tablist" aria-label="Details panels">
+          <button class="tab" type="button" role="tab" title="Details" [class.active]="store.tab() === 'details'" [attr.aria-selected]="store.tab() === 'details'" (click)="store.setTab('details')">
+            <span class="material-symbols-outlined" aria-hidden="true">tune</span><span class="words">Details</span></button>
+          <button class="tab" type="button" role="tab" title="World Settings" [class.active]="store.tab() === 'world'" [attr.aria-selected]="store.tab() === 'world'" (click)="store.setTab('world')">
+            <span class="material-symbols-outlined" aria-hidden="true">public</span><span class="words">World Settings</span></button>
+          <button class="tab" type="button" role="tab" title="Build" [class.active]="store.tab() === 'build'" [attr.aria-selected]="store.tab() === 'build'" (click)="store.setTab('build')">
+            <span class="material-symbols-outlined" aria-hidden="true">deployed_code</span><span class="words">Build</span></button>
+          <button class="tab" type="button" role="tab" title="Reference" [class.active]="store.tab() === 'reference'" [attr.aria-selected]="store.tab() === 'reference'" (click)="store.setTab('reference')">
+            <span class="material-symbols-outlined" aria-hidden="true">menu_book</span><span class="words">Reference</span></button>
+          <span class="spacer"></span>
+          <button class="ue-btn flat icon" type="button" (click)="toggleDrawer('right')" aria-label="Close the details">
+            <span class="material-symbols-outlined" aria-hidden="true">close</span></button>
+        </div>
+        <div class="drawer-body scroll">
+          @let tab = store.tab();
+          @switch (tab) {
+            @case ('details') { <app-details-panel /> }
+            @case ('world') { <app-world-panel /> }
+            @case ('reference') { <app-reference-panel /> }
+            @case ('build') { <app-build-panel /> }
+            @default never;
+          }
+        </div>
+      </aside>
+    }
+  </div>
+
+  <!-- Status bar -->
+  <footer class="statusbar">
+    <button class="ue-btn flat" type="button" [class.on]="leftOpen()" [attr.aria-pressed]="leftOpen()" (click)="toggleDrawer('left')">
+      <span class="material-symbols-outlined" aria-hidden="true">account_tree</span>Outliner</button>
+    <button class="ue-btn flat" type="button" [class.on]="store.logOpen()" [attr.aria-pressed]="store.logOpen()" (click)="store.setLogOpen(!store.logOpen())">
+      <span class="material-symbols-outlined" aria-hidden="true">terminal</span>Output Log
+      @if (store.unseenErrors()) { <span class="badge" [attr.aria-label]="store.unseenErrors() + ' new errors'">{{ store.unseenErrors() }}</span> }
+    </button>
+    <button class="ue-btn flat" type="button" [class.on]="rightOpen()" [attr.aria-pressed]="rightOpen()" (click)="toggleDrawer('right')">
+      <span class="material-symbols-outlined" aria-hidden="true">tune</span>Details</button>
+    <span class="spacer"></span>
+    <span class="dim">{{ counts() }}</span>
+    <span class="sep" aria-hidden="true"></span>
+    <output class="saved" [class.dirty]="store.save() !== 'saved'" [class.bad]="store.save() === 'failed'" aria-live="polite">
+      <span class="material-symbols-outlined" aria-hidden="true">{{ store.save() === 'saved' ? 'cloud_done' : 'sync' }}</span>{{ saveText() }}</output>
+  </footer>
+}

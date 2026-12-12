@@ -1,0 +1,287 @@
+@if (store.zone(); as z) {
+  <div class="head">
+    <span class="material-symbols-outlined" aria-hidden="true">{{ z.kind === 'hand' ? 'back_hand' : 'stacks' }}</span>
+    <label for="d-name" class="visually-hidden">Name</label>
+    <input id="d-name" class="ue-input" [value]="z.id" (input)="rename(z, $event)" (change)="store.commit(); nameProblem.set(null)"
+      autocomplete="off" autocapitalize="off" spellcheck="false" />
+    <span class="type">{{ z.kind === 'hand' ? 'Hand' : 'Pile' }}{{ z.repeat > 1 ? ' ×' + z.repeat : '' }}</span>
+  </div>
+  @if (nameProblem(); as problem) { <p class="error name-problem" role="alert">{{ problem }}</p> }
+
+  <details class="cat" open>
+    <summary>Transform</summary>
+    <div class="props">
+      <span class="lbl" id="d-loc">Location</span>
+      <div class="val vec" role="group" aria-labelledby="d-loc">
+        <span class="axis" data-axis="X"><input class="ue-input" type="number" aria-label="x" [value]="z.x" (input)="zoneNumber(z, 'x', $event)" (change)="store.commit()" /></span>
+        <span class="axis" data-axis="Y"><input class="ue-input" type="number" aria-label="y" [value]="z.y" (input)="zoneNumber(z, 'y', $event)" (change)="store.commit()" /></span>
+      </div>
+      <label for="d-copies">Copies</label>
+      <div class="val"><input id="d-copies" class="ue-input" type="number" min="1" max="52" [value]="z.repeat" (input)="zoneNumber(z, 'repeat', $event, 1, 52)" (change)="store.commit()" /></div>
+      @if (z.repeat > 1) {
+        <span class="lbl" id="d-gap">Spacing</span>
+        <div class="val vec" role="group" aria-labelledby="d-gap">
+          <span class="axis" data-axis="X"><input class="ue-input" type="number" aria-label="spacing x" [value]="z.gapX" (input)="zoneNumber(z, 'gapX', $event)" (change)="store.commit()" /></span>
+          <span class="axis" data-axis="Y"><input class="ue-input" type="number" aria-label="spacing y" [value]="z.gapY" (input)="zoneNumber(z, 'gapY', $event)" (change)="store.commit()" /></span>
+        </div>
+      }
+    </div>
+  </details>
+
+  <details class="cat" open>
+    <summary>Cards</summary>
+    <div class="props">
+      @if (z.repeat === 1) {
+      <label for="d-start">Starts With</label>
+      <div class="val">
+        <select id="d-start" class="ue-select" (change)="store.setDeckHome(z.id, $any($event.target).value)">
+          <option value="" [selected]="!homeDeck()">Nothing</option>
+          @for (d of store.scene()?.decks ?? []; track d.id) {
+            <option [value]="d.id" [selected]="d.id === homeDeck()">{{ d.id }}, shuffled ({{ sizeOf(d) }})</option>
+          }
+        </select>
+      </div>
+      }
+      <label for="d-facing">Cards Land</label>
+      <div class="val">
+        <select id="d-facing" class="ue-select" [value]="z.facing" (change)="zoneChoice(z, 'facing', $event)">
+          <option value="keep">As they arrive</option>
+          <option value="up">Face up</option>
+          <option value="down">Face down</option>
+        </select>
+      </div>
+      <label for="d-drag">Pick Up</label>
+      <div class="val">
+        <select id="d-drag" class="ue-select" [value]="z.drag" (change)="zoneChoice(z, 'drag', $event)">
+          <option value="top">Top card</option>
+          <option value="run">Card and all over it</option>
+          <option value="any">Any one card</option>
+          <option value="none">Nothing</option>
+        </select>
+      </div>
+    </div>
+  </details>
+
+  <details class="cat" open>
+    <summary>Layout</summary>
+    <div class="props">
+      <label for="d-kind">Kind</label>
+      <div class="val">
+        <select id="d-kind" class="ue-select" [value]="z.kind" (change)="zoneChoice(z, 'kind', $event)">
+          <option value="pile">Pile</option>
+          <option value="hand">Hand</option>
+        </select>
+      </div>
+      @if (z.kind === 'pile') {
+        <label for="d-fan">Fan</label>
+        <div class="val">
+          <select id="d-fan" class="ue-select" [value]="z.fan" (change)="zoneChoice(z, 'fan', $event)">
+            <option value="none">None (neat pile)</option>
+            <option value="down">Down</option>
+            <option value="up">Up</option>
+            <option value="right">Right</option>
+            <option value="left">Left</option>
+          </select>
+        </div>
+      }
+      @if (z.kind === 'hand' || z.fan !== 'none') {
+        <label for="d-step">{{ z.kind === 'hand' ? 'Step (°)' : 'Step' }}</label>
+        <div class="val"><input id="d-step" class="ue-input" type="number" min="0" [value]="z.step" (input)="zoneNumber(z, 'step', $event, 0)" (change)="store.commit()" /></div>
+        <label for="d-spread" title="0 for no limit">{{ z.kind === 'hand' ? 'Max Spread (°)' : 'Max Spread' }}</label>
+        <div class="val"><input id="d-spread" class="ue-input" type="number" min="0" [value]="z.maxSpread" (input)="zoneNumber(z, 'maxSpread', $event, 0)" (change)="store.commit()" placeholder="0 = no limit" /></div>
+        @if (store.scene()?.mirror?.option) {
+          <label for="d-mirrors">Mirrors</label>
+          <div class="val"><input id="d-mirrors" class="ue-check" type="checkbox" [checked]="z.mirrors" (change)="store.updateZone(z.id, { mirrors: $any($event.target).checked }, true)" />
+            <span class="hint nowrap">{{ z.mirrors ? 'moves across when the table is mirrored' : 'stays where it is when the table is mirrored' }}</span></div>
+        }
+        @if (z.kind === 'pile' && z.fan !== 'none') {
+          <label for="d-fanlast" title="0 fans them all">Fan Only Last</label>
+          <div class="val"><input id="d-fanlast" class="ue-input" type="number" min="0" max="52" [value]="z.fanLast" (input)="zoneNumber(z, 'fanLast', $event, 0)" (change)="store.commit()" placeholder="0 = all" />
+            <span class="hint nowrap">cards fanned; the rest squared under them</span></div>
+          <label for="d-fanevery" title="0 or 1: a gap before every card">Fan In Groups Of</label>
+          <div class="val"><input id="d-fanevery" class="ue-input" type="number" min="0" max="52" [value]="z.fanEvery" (input)="zoneNumber(z, 'fanEvery', $event, 0)" (change)="store.commit()" placeholder="1 = every card" />
+            <span class="hint nowrap">squared, a gap between groups: books of four</span></div>
+        }
+      }
+      @if (z.kind === 'hand') {
+        <label for="d-radius">Arc Radius</label>
+        <div class="val"><input id="d-radius" class="ue-input" type="number" min="50" [value]="z.radius" (input)="zoneNumber(z, 'radius', $event, 50)" (change)="store.commit()" /></div>
+        <label for="d-angle" title="Which way the hand is turned: 0 upright, 180 for the far side of the table">Rotation (°)</label>
+        <div class="val"><input id="d-angle" class="ue-input" type="number" [value]="z.rotation" (input)="zoneNumber(z, 'rotation', $event)" (change)="store.commit()" /></div>
+      }
+    </div>
+  </details>
+
+  <details class="cat" open>
+    <summary>Players</summary>
+    <div class="props">
+      <label for="d-owner">Owner</label>
+      <div class="val">
+        <select id="d-owner" class="ue-select" (change)="owner(z, $event)">
+          <option value="" [selected]="!z.owner">Everyone</option>
+          @for (seat of store.scene()?.seats ?? []; track seat.id) { <option [value]="seat.id" [selected]="seat.id === z.owner">{{ seat.title }} ({{ seat.id }})</option> }
+        </select>
+      </div>
+      <label for="d-hidden">Only Owner Sees</label>
+      <div class="val">
+        <input id="d-hidden" class="ue-check" type="checkbox" [checked]="z.hidden" [disabled]="!z.owner"
+          (change)="store.updateZone(z.id, { hidden: $any($event.target).checked }, true)" />
+        <span class="hint">{{ z.owner ? 'others see the backs' : 'give it an owner first' }}</span>
+      </div>
+      @if (!store.scene()?.seats?.length) {
+        <p class="wide hint" style="margin:0">No seats: one player, no turns. Add seats in the Outliner for players and computers.</p>
+      }
+    </div>
+  </details>
+
+  <details class="cat" open>
+    <summary>Appearance</summary>
+    <div class="props">
+      @if (z.kind === 'pile') {
+        <label for="d-outline">Outline</label>
+        <div class="val"><input id="d-outline" class="ue-check" type="checkbox" [checked]="z.outline" (change)="store.updateZone(z.id, { outline: $any($event.target).checked }, true)" /></div>
+      }
+      <label for="d-label">Label</label>
+      <div class="val"><input id="d-label" class="ue-input" [value]="z.label" (input)="zoneText(z, 'label', $event)" (change)="store.commit()" placeholder="Painted above it" autocomplete="off" /></div>
+    </div>
+  </details>
+
+  <details class="cat" open>
+    <summary>Rules</summary>
+    <div class="props">
+      <div class="wide rule">
+        <div class="rule-head">
+          <label for="rule-accepts" class="sig"><b>accepts</b>(cards, zone, from, index, top)</label>
+          <select class="ue-select preset" aria-label="Insert a ready-made accepts rule" (change)="preset(z, 'accepts', $event)">
+            <option value="">Presets…</option>
+            @for (p of acceptsPresets; track p.title; let i = $index) { <option [value]="i">{{ p.title }}</option> }
+          </select>
+        </div>
+        <textarea id="rule-accepts" class="code" appCodeKeys rows="4" [value]="z.accepts" placeholder="Empty: anything may land here"
+          (input)="zoneText(z, 'accepts', $event)" (change)="store.commit()"></textarea>
+        @for (p of ruleProblems().accepts; track p) { <p class="error" role="alert">{{ p }}</p> }
+      </div>
+      <div class="wide rule">
+        <div class="rule-head">
+          <label for="rule-cantake" class="sig"><b>canTake</b>(cards, zone, index, top)</label>
+          <select class="ue-select preset" aria-label="Insert a ready-made canTake rule" (change)="preset(z, 'canTake', $event)">
+            <option value="">Presets…</option>
+            @for (p of canTakePresets; track p.title; let i = $index) { <option [value]="i">{{ p.title }}</option> }
+          </select>
+        </div>
+        <textarea id="rule-cantake" class="code" appCodeKeys rows="4" [value]="z.canTake" placeholder="Empty: anything may be picked up"
+          (input)="zoneText(z, 'canTake', $event)" (change)="store.commit()"></textarea>
+        @for (p of ruleProblems().canTake; track p) { <p class="error" role="alert">{{ p }}</p> }
+      </div>
+      <p class="wide hint" style="margin:0">
+        Asked when a player drops or picks up cards. The script's own <code>move()</code> is not checked;
+        <code>canMove(cards, zone)</code> asks this rule.
+        One expression, or statements with a <code>return</code>.
+        @if (z.repeat > 1) { Shared by all {{ z.repeat }} copies; <code>index</code> says which. }
+      </p>
+    </div>
+  </details>
+
+  <app-object-script [ref]="{ kind: 'zone', id: z.id }" [script]="z.script" />
+
+  <div class="row-actions">
+    <button class="ue-btn" type="button" (click)="store.duplicateSelected()"><span class="material-symbols-outlined" aria-hidden="true">content_copy</span>Duplicate</button>
+    <button class="ue-btn danger" type="button" (click)="store.removeSelected()"><span class="material-symbols-outlined" aria-hidden="true">delete</span>Delete</button>
+  </div>
+} @else if (store.label()) {
+  <app-mark-details />
+} @else if (store.widget()) {
+  <app-widget-details />
+} @else if (store.selectedPage()) {
+  <app-page-details />
+} @else if (store.button(); as b) {
+  <div class="head">
+    <span class="material-symbols-outlined" aria-hidden="true">smart_button</span>
+    <label for="d-bname" class="visually-hidden">Name</label>
+    <input id="d-bname" class="ue-input" [value]="b.name" (input)="buttonName(b.id, $event)" (change)="store.commit(); nameProblem.set(null)"
+      autocomplete="off" autocapitalize="off" spellcheck="false" />
+    <span class="type">Button</span>
+  </div>
+  @if (nameProblem(); as problem) { <p class="error name-problem" role="alert">{{ problem }}</p> }
+  <details class="cat" open>
+    <summary>Transform</summary>
+    <div class="props">
+      <span class="lbl" id="d-bloc">Location</span>
+      <div class="val vec" role="group" aria-labelledby="d-bloc">
+        <span class="axis" data-axis="X"><input class="ue-input" type="number" aria-label="x" [value]="b.x" (input)="buttonNumber(b.id, 'x', $event)" (change)="store.commit()" /></span>
+        <span class="axis" data-axis="Y"><input class="ue-input" type="number" aria-label="y" [value]="b.y" (input)="buttonNumber(b.id, 'y', $event)" (change)="store.commit()" /></span>
+      </div>
+      <span class="lbl" id="d-bsize">Size</span>
+      <div class="val vec" role="group" aria-labelledby="d-bsize">
+        <span class="axis" data-axis="W"><input class="ue-input" type="number" min="20" aria-label="width" [value]="b.width" (input)="buttonNumber(b.id, 'width', $event)" (change)="store.commit()" /></span>
+        <span class="axis" data-axis="H"><input class="ue-input" type="number" min="16" aria-label="height" [value]="b.height" (input)="buttonNumber(b.id, 'height', $event)" (change)="store.commit()" /></span>
+      </div>
+    </div>
+  </details>
+  <details class="cat" open>
+    <summary>Appearance</summary>
+    <div class="props">
+      <label for="d-btext">Text</label>
+      <div class="val"><input id="d-btext" class="ue-input" [value]="b.text" (input)="store.updateButton(b.id, { text: $any($event.target).value })" (change)="store.commit()" autocomplete="off" /></div>
+      <label for="d-bpaint">Paint</label>
+      <div class="val"><input id="d-bpaint" class="ue-color" type="color" [value]="toHex(b.color)" (input)="store.updateButton(b.id, { color: $any($event.target).value })" (change)="store.commit()" /></div>
+    </div>
+  </details>
+  <app-object-script [ref]="{ kind: 'button', id: b.id }" [script]="b.script" />
+  <div class="row-actions">
+    <button class="ue-btn" type="button" (click)="store.duplicateSelected()"><span class="material-symbols-outlined" aria-hidden="true">content_copy</span>Duplicate</button>
+    <button class="ue-btn danger" type="button" (click)="store.removeSelected()"><span class="material-symbols-outlined" aria-hidden="true">delete</span>Delete</button>
+  </div>
+} @else if (store.seat(); as seat) {
+  <div class="head">
+    <span class="material-symbols-outlined" aria-hidden="true">{{ seat.kind === 'ai' ? 'smart_toy' : 'person' }}</span>
+    <label for="d-sname" class="visually-hidden">Name</label>
+    <input id="d-sname" class="ue-input" [value]="seat.id" (input)="seatName(seat.id, $event)" (change)="store.commit(); nameProblem.set(null)"
+      autocomplete="off" autocapitalize="off" spellcheck="false" />
+    <span class="type">Seat {{ seatIndex() + 1 }}</span>
+  </div>
+  @if (nameProblem(); as problem) { <p class="error name-problem" role="alert">{{ problem }}</p> }
+  <details class="cat" open>
+    <summary>Seat</summary>
+    <div class="props">
+      <label for="d-stitle">Title</label>
+      <div class="val"><input id="d-stitle" class="ue-input" [value]="seat.title" (input)="store.updateSeat(seat.id, { title: $any($event.target).value })" (change)="store.commit()" autocomplete="off" /></div>
+      <label for="d-skind">Played By</label>
+      <div class="val">
+        <select id="d-skind" class="ue-select" [value]="seat.kind" (change)="store.updateSeat(seat.id, { kind: $any($event.target).value }, true)">
+          <option value="human">A person</option>
+          <option value="ai">The computer (aiTurn)</option>
+        </select>
+      </div>
+      <label for="d-scolor">Colour</label>
+      <div class="val"><input id="d-scolor" class="ue-color" type="color" [value]="toHex(seat.color)" (input)="store.updateSeat(seat.id, { color: $any($event.target).value })" (change)="store.commit()" /></div>
+      <span class="lbl">Turn Order</span>
+      <div class="val">
+        <button class="ue-btn" type="button" [disabled]="seatIndex() === 0" (click)="store.moveSeat(seat.id, -1)">Earlier</button>
+        <button class="ue-btn" type="button" [disabled]="seatIndex() === (store.scene()?.seats?.length ?? 0) - 1" (click)="store.moveSeat(seat.id, 1)">Later</button>
+      </div>
+    </div>
+  </details>
+  <details class="cat" open>
+    <summary>Owns <span class="count">{{ seatZones().length }}</span></summary>
+    <div class="props">
+      @for (z of seatZones(); track z.id) {
+        <button class="wide zone-link" type="button" (click)="store.select({ kind: 'zone', id: z.id })">
+          <span class="material-symbols-outlined" aria-hidden="true">{{ z.kind === 'hand' ? 'back_hand' : 'stacks' }}</span>{{ z.id }}
+          @if (z.hidden) { <span class="hint">hidden from others</span> }
+        </button>
+      } @empty {
+        <p class="wide hint" style="margin:0">Nothing yet. Select a zone and set its Owner to this seat.</p>
+      }
+    </div>
+  </details>
+  <app-object-script [ref]="{ kind: 'seat', id: seat.id }" [script]="seat.script" />
+  <div class="row-actions">
+    <button class="ue-btn" type="button" (click)="store.duplicateSelected()"><span class="material-symbols-outlined" aria-hidden="true">person_add</span>Another Seat</button>
+    <button class="ue-btn danger" type="button" (click)="store.removeSelected()"><span class="material-symbols-outlined" aria-hidden="true">delete</span>Delete</button>
+  </div>
+} @else if (store.deck()) {
+  <app-deck-details />
+} @else {
+  <p class="empty">Select a zone, label, button, screen widget, seat or deck in the viewport or the Outliner to see its details.</p>
+}

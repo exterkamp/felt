@@ -1,0 +1,119 @@
+:host { display: grid; grid-template-rows: auto auto minmax(0, 1fr) auto; height: 100%; background: var(--ue-bg); }
+
+.missing { grid-row: 1 / -1; display: grid; place-content: center; gap: 12px; justify-items: center; color: var(--ue-text-2); }
+
+// --- menu bar ----------------------------------------------------------------
+.menubar {
+  display: flex; align-items: center; gap: 1px; height: 26px; padding: 0 6px 0 2px;
+  background: #101010; border-block-end: 1px solid var(--ue-line);
+}
+.logo { display: grid; place-items: center; width: 26px; height: 24px; text-decoration: none; border-radius: 2px; }
+.logo:hover { background: var(--ue-hover); }
+.mark { color: var(--ue-felt); font-size: 15px; text-shadow: 0 0 1px #3c9; filter: brightness(1.8); }
+.menu {
+  height: 22px; padding: 0 8px; font: inherit; color: var(--ue-text); background: transparent; border: 0; border-radius: 2px; cursor: default;
+  &:hover, &[aria-expanded='true'] { background: var(--ue-hover); }
+  &:focus-visible { outline: 1px solid var(--ue-accent); }
+}
+.name {
+  width: 16rem; max-width: 40vw; height: 20px; padding: 0 6px; text-align: end; font: inherit; font-weight: 600;
+  color: var(--ue-text-2); background: transparent; border: 1px solid transparent; border-radius: 2px;
+  &:hover { border-color: var(--ue-line-2); }
+  &:focus { outline: none; border-color: var(--ue-accent); background: var(--ue-input); color: var(--ue-text); text-align: start; }
+}
+.kbd { margin-inline-start: 1.5rem; color: var(--ue-text-3); font-size: 11px; }
+
+// --- main toolbar ------------------------------------------------------------
+.toolbar {
+  display: flex; align-items: center; gap: 2px; height: 34px; padding: 0 6px;
+  background: var(--ue-header); border-block-end: 1px solid var(--ue-line);
+}
+.toolbar .ue-btn { height: 26px; }
+.toolbar .icon .material-symbols-outlined { font-size: 18px; }
+.scene { width: 12rem; }
+.sep { width: 1px; height: 18px; background: var(--ue-line-2); margin: 0 5px; }
+.spacer { flex: 1; }
+.dim { color: var(--ue-text-3); }
+.play { font-weight: 600; padding: 0 10px; .material-symbols-outlined { font-size: 20px; } }
+.stop { color: var(--ue-danger); font-weight: 600; .material-symbols-outlined { font-size: 20px; } }
+
+// --- body ----------------------------------------------------------------------
+.body { display: grid; min-height: 0; position: relative; }
+.drawer { display: flex; flex-direction: column; min-width: 0; min-height: 0; background: var(--ue-panel); }
+.drawer-body { flex: 1; min-height: 0; }
+.drawer-body.scroll { overflow-y: auto; container-type: inline-size; }
+.splitter {
+  background: var(--ue-line); touch-action: none;
+  &.v { cursor: col-resize; }
+  &.h { cursor: row-resize; }
+  &:hover, &:focus-visible { background: var(--ue-accent); outline: none; }
+}
+
+// Tab strips: drawers' and documents'.
+.tabs {
+  display: flex; align-items: stretch; height: 26px; background: #121212; border-block-end: 1px solid var(--ue-line);
+  /* Never wider than its panel: tabs shrink (their words cut short, then gone, the icon kept), and past that the row scrolls -
+     it does not push the page out sideways. */
+  min-width: 0; overflow-x: auto; overflow-y: hidden; scrollbar-width: none;
+  .ue-btn { align-self: center; height: 20px; flex: none; }
+  .tab { flex: 0 1 auto; min-width: 30px; }
+  .tab.active { flex-shrink: 0; }
+  .tab .words { min-width: 0; overflow: hidden; text-overflow: ellipsis; }
+}
+.tab {
+  display: inline-flex; align-items: center; gap: 4px; padding: 0 10px; font: inherit; font-size: 11.5px; white-space: nowrap;
+  color: var(--ue-text-2); background: transparent; border: 0; border-inline-end: 1px solid var(--ue-line); cursor: default;
+  &:hover { color: var(--ue-text); background: #1c1c1c; }
+  &.active { color: #eee; background: var(--ue-panel); box-shadow: inset 0 2px 0 var(--ue-accent); }
+  &:focus-visible { outline: 1px solid var(--ue-accent); outline-offset: -1px; }
+  .material-symbols-outlined { font-size: 14px; }
+}
+.docs { overflow-x: auto; scrollbar-width: none; .tab { flex: none; } }
+.tab.closable {
+  padding: 0; gap: 0;
+  .open, .close { font: inherit; color: inherit; background: none; border: 0; height: 100%; display: inline-flex; align-items: center; gap: 4px; cursor: default; }
+  .open { padding: 0 2px 0 10px; }
+  .close { padding: 0 6px 0 4px; opacity: 0.55; .material-symbols-outlined { font-size: 13px; } }
+  .close:hover { opacity: 1; color: #fff; }
+  .open:focus-visible, .close:focus-visible { outline: 1px solid var(--ue-accent); outline-offset: -1px; }
+  .open .material-symbols-outlined { color: #9cdcfe; }
+}
+.dot { width: 7px; height: 7px; border-radius: 50%; background: var(--ue-danger); }
+
+.center { display: grid; min-width: 0; min-height: 0; }
+.doc { position: relative; min-height: 0; }
+.fill { position: absolute; inset: 0; }
+.hidden { visibility: hidden; }
+.log { display: flex; flex-direction: column; min-height: 0; }
+
+// Narrow screens - a phone: the viewport fills the body, a drawer slides over it.
+.body.narrow .drawer {
+  position: absolute; inset-block: 0; z-index: 5; width: min(88vw, 340px);
+  box-shadow: 0 0 24px rgb(0 0 0 / 0.7);
+  &.left { inset-inline-start: 0; }
+  &.right { inset-inline-end: 0; }
+}
+
+// --- status bar ------------------------------------------------------------------
+.statusbar {
+  display: flex; align-items: center; gap: 2px; height: 26px; padding: 0 4px;
+  background: #101010; border-block-start: 1px solid var(--ue-line); font-size: 11px; overflow: hidden;
+  .ue-btn { height: 22px; font-size: 11px; }
+}
+.badge { min-width: 16px; padding: 0 4px; border-radius: 8px; background: var(--ue-danger); color: #fff; font-weight: 700; font-size: 10px; text-align: center; }
+.saved { display: inline-flex; align-items: center; gap: 4px; color: var(--ue-text-3); padding: 0 4px; white-space: nowrap; }
+.saved.dirty { color: var(--ue-warn); }
+.saved.bad { color: var(--ue-danger); }
+@media (max-width: 600px) { .statusbar .dim, .statusbar .sep { display: none; } }
+
+// A phone: the toolbar gives up its spacing and words before it overflows.
+@media (max-width: 600px) {
+  .toolbar { gap: 0; padding: 0 2px; }
+  .scene { width: auto; flex: 1 1 6rem; }
+  .toolbar .spacer, .toolbar .sep, .toolbar .dim { display: none; }
+  .export-label { display: none; }
+  .name { width: 9rem; }
+}
+
+.play-from { width: auto; }
+@media (max-width: 600px) { .play-from { max-width: 6.5rem; } }

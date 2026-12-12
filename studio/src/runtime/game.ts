@@ -1,0 +1,1289 @@
+import {
+  type Board, type Card, type CardStyle, CardSprite, type DeckTheme, type FeltPaint, type History, RANKS, SUITS, type Table, type TableMove, type Zone,
+  createHistory, createTable, flipCard, seeded, shuffle,
+} from '@exterkamp/felt';
+import { type CompiledScene, type HookName, type RuleFn, compileScene, describeProblem } from '../project/compile.js';
+import { mayGo } from '../project/flow.js';
+import { type StyleKind, type UiStyle, type UiTheme, feltTheme, styleDeclarations } from '../project/ui-theme.js';
+import { type HandZone, Pile, cardsRevealed, highlights, particlesOf, toastsOf } from '@exterkamp/felt';
+
+/** How long a deal waits for its cards' art, at most. */
+const ART_WAIT = 10_000;
+import type { ParticleDoc } from '../project/particles.js';
+import { type GameEvent, type StatDoc, across, measure, showStat } from '../project/stats.js';
+import { type GameRecord, MAX_EVENTS, type RecordStore } from './records.js';
+import {
+  type ButtonDoc, type CardData, type OptionDoc, type PageDoc, type WidgetDoc, type DeckDoc, type LabelDoc, type SceneDoc, type SeatDoc, type ZoneDoc, backColorOf, sceneCards, sceneDeck,
+  sceneObjects, instanceAt, mirrorScene,
+} from '../project/project.js';
+import { type CardLike, cardHelpers, dataOf } from './helpers.js';
+import { type Hud, type WidgetHandle, createHud } from './hud.js';
+import { PaintSet, type ZoneHandle, buildZones, depthOf, flatZones, paintButton, paintMark, paintScene } from './zones.js';
+
+// A scene, played. The scene's layout is built on a Table, its script is
+// compiled and run against the script API below, and the Table's events are
+// turned into the script's hooks. Undo and redo come with every game.
+//
+// With seats, the game has turns: one seat at a time may touch the cards,
+// and only its own zones and everyone's; an AI seat's turn is the script's
+// `aiTurn(seat)`. A hidden zone shows its faces only to its owner - the
+// person whose turn it is, or the last person who had one.
+
+export interface GameHost {
+  board: Board;
+  /** Lines for the studio's console (or the page's, when standalone). */
+  log(level: 'info' | 'error', text: string): void;
+  /** The game's status line. */
+  say(text: string): void;
+  /** Resolves after `ms`, unless whatever hosts the game has ended. */
+  wait(ms: number): Promise<void>;
+  /** The script said the game is won. */
+  won?(message: string): void;
+  /** The script said the game is lost (lose()). None: told as won is, by its message. */
+  lost?(message: string): void;
+  /** Undo/redo availability, or whose turn it is, changed. */
+  changed?(): void;
+  /** Where the screen's widgets go: the element the board is shown in. None, no HUD. */
+  hud?: HTMLElement;
+  /** Play another scene (`goto`, or a button's action): the host ends this game and starts that one. */
+  goto?(scene: string): void;
+  /** The player's options: what each is now (by option id), and keeping a new value. None, every option as it starts. */
+  options?: OptionsHost;
+  /** The project's particle effects: what burst() lets out. */
+  particles?: readonly ParticleDoc[];
+  /** Where every game's events are kept, and the statistics declared over them. None: nothing recorded. */
+  records?: { store: RecordStore; stats: readonly StatDoc[]; project: string };
+}
+
+export interface OptionsHost {
+  readonly docs: readonly OptionDoc[];
+  /** Its value now: the player's, or what it starts as. */
+  value(id: string): string;
+  /** Keeps the player's choice. */
+  set(id: string, value: string): void;
+}
+
+/** A page, as scripts see it. */
+export interface PageHandle {
+  readonly name: string;
+  readonly open: boolean;
+  show(): void;
+  hide(): void;
+  /** Its widgets, by name. */
+  readonly items: Record<string, WidgetHandle>;
+}
+
+/** A seat, as scripts see it. */
+export interface SeatHandle {
+  readonly id: string;
+  readonly title: string;
+  readonly kind: 'human' | 'ai';
+  readonly ai: boolean;
+  readonly index: number;
+  readonly color: string;
+  /** Every zone it owns, repeated ones flattened. */
+  readonly zones: Zone[];
+}
+
+/** A deck, as scripts see it. */
+export interface DeckHandle {
+  readonly id: string;
+  /** The zone it starts in, if it has one. */
+  readonly home: Zone | undefined;
+  /** How many cards it is made of. */
+  readonly size: number;
+  /** Its cards as the editor made them, face down, in order - to deal again. */
+  cards(): Card[];
+  /** A whole new set of its cards, never seen before: another pack, a fresh shoe. Put them in a zone to play them. */
+  fresh(): Card[];
+  /** Its cards on the table now - spawned ones too. */
+  readonly inPlay: CardSprite[];
+}
+
+/** How each deck's cards look: its theme, and its back. */
+export function deckStyles(decks: readonly DeckDoc[]): (card: Card) => CardStyle | undefined {
+  const styles = new Map(decks.map((d) => [d.id, { theme: d.theme as DeckTheme, backColor: backColorOf(d) }]));
+  return (card) => styles.get((card as Card & { deck?: string }).deck ?? '');
+}
+
+/** A named label, as scripts see it: change its words, its paint, whether it shows. */
+export interface LabelHandle { readonly name: string; text: string; color: string; visible: boolean }
+/** A button, as scripts see it. */
+export interface ButtonHandle { readonly name: string; text: string; enabled: boolean; visible: boolean }
+
+export interface Game {
+  readonly table: Table;
+  readonly history: History<Record<string, unknown>>;
+  readonly zones: Record<string, ZoneHandle>;
+  readonly state: Record<string, unknown>;
+  readonly seats: readonly SeatHandle[];
+  readonly seed: number;
+  readonly won: boolean;
+  /** lose() was called: over, and not won. */
+  readonly lost: boolean;
+  /** Whose turn it is, with seats; undefined without. */
+  readonly turn: SeatHandle | undefined;
+  /** An AI seat is taking its turn. */
+  readonly thinking: boolean;
+  /** The pages open, bottom first, by id. */
+  readonly openPages: readonly string[];
+  /** This game's record - every event so far - once it is dealt. */
+  readonly record: GameRecord | undefined;
+  /** Ms since the deal; stopped at the win. */
+  readonly elapsed: number | undefined;
+  /** Opens a page - the game's first page, a menu - by id. */
+  showPage(id: string): void;
+  /** Deals a new game: the table is cleared and `setup()` runs. */
+  newGame(seed?: number): Promise<void>;
+  undo(): Promise<boolean>;
+  redo(): Promise<boolean>;
+  destroy(): void;
+}
+
+/** Starts a scene's game on a board. Fails with the script's problems if it does not compile. */
+export function startGame(scene: SceneDoc, host: GameHost, seed = Math.floor(Math.random() * 1e6), pages: readonly PageDoc[] = [],
+  scenes: readonly Pick<SceneDoc, 'id' | 'name'>[] = [], precompiled?: CompiledScene, theme: UiTheme = feltTheme()):
+  { ok: true; game: Game } | { ok: false; problems: string[] } {
+  // Compiled here (the studio), or already - written into an exported game as code.
+  const compiled = precompiled ? { ok: true as const, scene: precompiled } : compileScene(scene, pages);
+  if (!compiled.ok) return { ok: false, problems: compiled.problems.map(describeProblem) };
+
+  const { board } = host;
+  // The game's own copy: a mirrored table is laid out by turning it round, never the project's.
+  scene = structuredClone(scene);
+  // #region Player options: what scripts read, and a table mirrored by one
+  const optionDocs = host.options?.docs ?? [];
+  const optionValue = (doc: OptionDoc) => host.options?.value(doc.id) ?? doc.initial;
+  const optionsView: Record<string, string> = {};
+  for (const doc of optionDocs) Object.defineProperty(optionsView, doc.name, { get: () => optionValue(doc), enumerable: true });
+  Object.freeze(optionsView);
+  /** Whether the scene's declared option says mirrored, now. */
+  const wantMirror = () => {
+    const doc = optionDocs.find((o) => o.id === scene.mirror.option);
+    return !!doc && optionValue(doc) === scene.mirror.value;
+  };
+  let mirrored = wantMirror();
+  if (mirrored) mirrorScene(scene);
+  // #endregion
+  const allCards = sceneCards(scene) as Card[];
+  const table = createTable(board, { cards: allCards, styleOf: deckStyles(scene.decks) });
+  // The felt that never changes, kept apart from what the game paints and repaints - so a mirror can repaint it.
+  const paints = new PaintSet();
+  let felt = paintScene(board, scene, { live: true });
+  paints.add({ destroy: () => felt.destroy() } as FeltPaint);
+  const state: Record<string, unknown> = {};
+  let random = seeded(seed);
+  let dealing = false;
+  /** While a deal, an undo or a redo is putting the table back: what changes then is not a play, so sets off no effects. */
+  let quiet = 0;
+  const hush = () => { quiet++; return () => setTimeout(() => { quiet--; }, 0); };
+  // #region Events: everything that happens, recorded - and the statistics declared over them
+  let current: GameRecord | undefined;
+  let dealtAt = 0;
+  let wonAfter: number | undefined;
+  let saving: ReturnType<typeof setTimeout> | undefined;
+  let telling = false;
+  const save = () => {
+    clearTimeout(saving);
+    saving = undefined;
+    if (current) host.records?.store.save(current);
+  };
+  /** Records an event of the game in play - kept, heard by the scene's onEvent, and the screen's statistics redrawn. */
+  function emit(type: string, fields: Record<string, unknown> = {}): void {
+    if (!current || ended) return;
+    if (current.events.length >= MAX_EVENTS) { current.truncated = true; return; }
+    const event: GameEvent = { ...fields, type, at: Math.round(performance.now() - dealtAt) };
+    current.events.push(event);
+    // Kept as it goes - a game cut off by a closed tab keeps what was played - but at most a few times a second.
+    saving ??= setTimeout(save, 400);
+    refresh();
+    // An event a hook records is recorded; it is not told again inside that hook.
+    if (telling || !hooks.onEvent) return;
+    telling = true;
+    try { call('onEvent', { ...event }); } finally { telling = false; }
+  }
+  /** The game in play ends: kept as it ended. */
+  function finishRecord(): void {
+    if (!current) return;
+    current.ended ??= Date.now();
+    save();
+  }
+  const statDocs = host.records?.stats ?? [];
+  const statsView: Record<string, number | undefined> = {};
+  const allTimeView: Record<string, number | undefined> = {};
+  for (const st of statDocs) {
+    Object.defineProperty(statsView, st.name, { get: () => measure(st, current?.events ?? []), enumerable: true });
+    Object.defineProperty(allTimeView, st.name, {
+      get: () => across(st, [...(host.records?.store.games() ?? []).filter((g) => g.id !== current?.id).map((g) => g.events), current?.events ?? []]),
+      enumerable: true,
+    });
+  }
+  Object.freeze(statsView);
+  Object.freeze(allTimeView);
+  // The games kept before are read as the game starts: allTime is shown again once they are.
+  const offRecords = host.records?.store.onChange(() => refresh());
+  /** state's numbers as last seen: a change is an event (not while the table is dealt or put back). */
+  let lastNumbers: Record<string, number> = {};
+  const numbersNow = () => Object.fromEntries(Object.entries(state).filter(([, v]) => typeof v === 'number' && Number.isFinite(v))) as Record<string, number>;
+  const idsOf = (cards: readonly { card: { id: string } }[]) => cards.map((c) => c.card.id);
+  // #endregion
+  let won = false;
+  /** Lost - lose() was called: the game is over, and stays so (undo does not take a loss back). */
+  let lost = false;
+  let ended = false;
+
+  const report = (where: string, error: unknown) => {
+    const message = error instanceof Error ? error.message : String(error);
+    host.log('error', `${where}: ${message}`);
+  };
+
+  // #region Seats and turns
+  const seats: SeatHandle[] = scene.seats.map((doc: SeatDoc, index) => ({
+    id: doc.id, title: doc.title, kind: doc.kind, ai: doc.kind === 'ai', index, color: doc.color, zones: [],
+  }));
+  /** The declared first turn: the seat it is, by its index; -1 for none. */
+  const firstTurn = () => seats.findIndex((x) => x.id === scene.firstSeat);
+  if (seats.length && firstTurn() < 0) {
+    host.log('error', `This scene has seats but no first turn: nobody may play. Choose whose turn comes first (World Settings › Turns).`);
+  }
+  let turn = firstTurn();
+  let lastHuman = seats[turn]?.ai ? undefined : seats[turn];
+  let thinking = false;
+  let turnToken = 0;
+  const whoseTurn = () => seats[turn];
+  /** Whose eyes the screen is, as the scene declares: one seat's, or whoever's turn it is (through a computer's, the last person's). */
+  const viewer = () => (scene.viewer !== 'turn' ? seats.find((x) => x.id === scene.viewer)
+    : whoseTurn() && !whoseTurn().ai ? whoseTurn() : lastHuman);
+  /** May the person at the screen touch this zone's cards now? */
+  const mayTouch = (owner: string) => {
+    // Nothing is picked up while an action is still under way.
+    if (acting) return false;
+    if (!seats.length) return true;
+    const seat = whoseTurn();
+    if (thinking || !seat || seat.ai) return false;
+    return !owner || owner === seat.id;
+  };
+  // #endregion
+
+  // Rules are looked up late: the script defines them after the zones exist.
+  let defined: Record<string, { accepts?: RuleFn; canTake?: RuleFn }> = {};
+  const zones = buildZones(table, scene, (doc, index) => ({
+    accepts: doc.accepts.trim() ? (cards, zone, from) => {
+      try {
+        return !!defined[doc.id]?.accepts?.(cards, zone, from, index, zone.topCard);
+      } catch (error) {
+        report(`${doc.id} · accepts`, error);
+        return false;
+      }
+    } : undefined,
+    canTake: doc.canTake.trim() || seats.length ? (cards, zone) => {
+      if (!mayTouch(doc.owner)) return false;
+      if (!doc.canTake.trim()) return true;
+      try {
+        return !!defined[doc.id]?.canTake?.(cards, zone, index, zone.topCard);
+      } catch (error) {
+        report(`${doc.id} · canTake`, error);
+        return false;
+      }
+    } : undefined,
+  }));
+
+  // Every zone knows its owner (`zone.owner === you`), and every seat its zones.
+  const hiddenZones: { zone: Zone; owner: string }[] = [];
+  /** Which zone of the scene each of the table's zones is a copy of. */
+  const docOf = new Map<Zone, ZoneDoc>();
+  for (const doc of scene.zones) {
+    const seat = seats.find((s) => s.id === doc.owner);
+    const list = flatZones({ [doc.id]: zones[doc.id] });
+    for (const zone of list) {
+      docOf.set(zone, doc);
+      Object.defineProperty(zone, 'owner', { value: seat, configurable: true });
+      seat?.zones.push(zone);
+      if (doc.hidden) hiddenZones.push({ zone, owner: doc.owner });
+    }
+  }
+  const hiddenCards = new Set<CardSprite>();
+  /** Shows the backs of hidden zones' cards to everyone but their owner. */
+  const refreshVisibility = () => {
+    if (!hiddenZones.length) return;
+    const looking = viewer()?.id;
+    const now = new Set<CardSprite>();
+    for (const { zone, owner } of hiddenZones) {
+      if (owner && owner === looking) continue;
+      for (const sprite of zone.list) now.add(sprite);
+    }
+    for (const sprite of hiddenCards) if (!now.has(sprite)) sprite.setDisplayFace(undefined);
+    for (const sprite of now) sprite.setDisplayFace(false);
+    hiddenCards.clear();
+    for (const sprite of now) hiddenCards.add(sprite);
+  };
+
+  // #region Named labels and buttons: the parts of the felt the script changes
+  interface Live<T> { handle: T; reset(): void; save(): Record<string, unknown>; load(saved: Record<string, unknown>): void; redraw(): void }
+  const lives: Live<unknown>[] = [];
+  const liveLabel = (doc: LabelDoc, index: number): Live<LabelHandle> => {
+    let look = { text: doc.text, color: doc.color, visible: true };
+    let paint = new PaintSet();
+    const draw = () => {
+      paint.destroy();
+      paint = new PaintSet();
+      paintMark(board, doc, depthOf(index), look, paint);
+    };
+    draw();
+    paints.add({ destroy: () => paint.destroy() } as FeltPaint);
+    return {
+      handle: {
+        name: doc.name,
+        get text() { return look.text; },
+        set text(v) { if (String(v) !== look.text) { look = { ...look, text: String(v) }; draw(); } },
+        get color() { return look.color; },
+        set color(v) { if (v !== look.color) { look = { ...look, color: String(v) }; draw(); } },
+        get visible() { return look.visible; },
+        set visible(v) { if (!!v !== look.visible) { look = { ...look, visible: !!v }; draw(); } },
+      },
+      reset() { look = { text: doc.text, color: doc.color, visible: true }; draw(); },
+      redraw: () => draw(),
+      save: () => ({ ...look }),
+      load(saved) { look = { ...look, ...saved }; draw(); },
+    };
+  };
+  const liveButton = (doc: ButtonDoc): Live<ButtonHandle> & { hit(x: number, y: number): boolean; flash(): void } => {
+    let look = { text: doc.text, enabled: true, visible: true };
+    let drawn: FeltPaint[] = [];
+    const draw = (alpha?: number) => {
+      for (const p of drawn) p.destroy();
+      drawn = look.visible ? paintButton(board, doc, look.text) : [];
+      for (const p of drawn) p.setAlpha(alpha ?? (look.enabled ? 1 : 0.3));
+    };
+    draw();
+    paints.add({ destroy: () => { for (const p of drawn) p.destroy(); } } as FeltPaint);
+    return {
+      handle: {
+        name: doc.name,
+        get text() { return look.text; },
+        set text(v) { if (String(v) !== look.text) { look = { ...look, text: String(v) }; draw(); } },
+        get enabled() { return look.enabled; },
+        set enabled(v) { if (!!v !== look.enabled) { look = { ...look, enabled: !!v }; draw(); } },
+        get visible() { return look.visible; },
+        set visible(v) { if (!!v !== look.visible) { look = { ...look, visible: !!v }; draw(); } },
+      },
+      reset() { look = { text: doc.text, enabled: true, visible: true }; draw(); },
+      redraw: () => draw(),
+      save: () => ({ ...look }),
+      load(saved) { look = { ...look, ...saved }; draw(); },
+      hit: (x, y) => look.visible && look.enabled && Math.abs(x - doc.x) <= doc.width / 2 && Math.abs(y - doc.y) <= doc.height / 2,
+      flash() {
+        for (const p of drawn) p.setAlpha(0.5);
+        void host.wait(120).then(() => { if (!ended) draw(); });
+      },
+    };
+  };
+  // `things` are the scene's names for scripts; `selves` each object's `self`, by key.
+  const things: Record<string, unknown> = { ...zones };
+  const selves: Record<string, unknown> = {};
+  for (const doc of scene.zones) selves[`zone:${doc.id}`] = zones[doc.id];
+  const labels: { doc: LabelDoc; live: Live<LabelHandle> }[] = [];
+  for (const [index, doc] of scene.labels.entries()) {
+    if (!doc.name && !doc.script.trim()) continue;
+    const live = liveLabel(doc, index);
+    lives.push(live);
+    labels.push({ doc, live });
+    if (doc.name) things[doc.name] = live.handle;
+    selves[`label:${doc.id}`] = live.handle;
+  }
+  const buttons = scene.buttons.map((doc) => {
+    const live = liveButton(doc);
+    lives.push(live);
+    things[doc.name] = live.handle;
+    selves[`button:${doc.id}`] = live.handle;
+    return { doc, ...live };
+  });
+  for (const seat of seats) {
+    things[seat.id] = seat;
+    selves[`seat:${seat.id}`] = seat;
+  }
+  // #region Decks: their cards, fresh ones, and the cards spawned mid-game
+  /** Spawned cards' ids never repeat: undo takes a card away, redo brings the same one back. */
+  let spawned = 0;
+  const homeOf = (doc: DeckDoc) => {
+    const z = zones[doc.startsIn];
+    return Array.isArray(z) ? z[0] : z;
+  };
+  const decks: DeckHandle[] = scene.decks.map((doc) => {
+    const own = sceneDeck(doc) as (Card & CardData)[];
+    return {
+      id: doc.id,
+      get home() { return homeOf(doc); },
+      size: own.length,
+      cards: () => own.map((c) => ({ ...c })),
+      fresh: () => {
+        const n = ++spawned;
+        return own.map((c) => ({ ...c, id: `${c.id}#${n}` }));
+      },
+      get inPlay() { return table.cards.filter((c) => (c.card as Card & { deck?: string }).deck === doc.id); },
+    };
+  });
+  for (const deck of decks) {
+    things[deck.id] = deck;
+    selves[`deck:${deck.id}`] = deck;
+  }
+  const deckById = (id: unknown) => decks.find((d) => d.id === id);
+  // #endregion
+  /** Whether a tap at a board point is on a label: roughly, by its words' size. */
+  const labelAt = (x: number, y: number) => [...labels].reverse().find(({ doc, live }) => {
+    if (!live.handle.visible || !doc.script.trim()) return false;
+    const w = doc.kind === 'text' ? Math.max(20, live.handle.text.length * doc.size * 0.62) : doc.width;
+    const h = doc.kind === 'text' ? doc.size * 1.6 : doc.height;
+    return Math.abs(x - doc.x) <= w / 2 && Math.abs(y - doc.y) <= h / 2;
+  });
+  /** A choice widget's option: what it is now, and the player choosing - not while the table is busy acting. */
+  /** A statistics table's values: as a player reads them (a time in m:ss), worked out as the table is drawn. */
+  const hudStats = {
+    docs: statDocs,
+    value: (id: string, scope: 'game' | 'all') => {
+      const st = statDocs.find((d) => d.id === id);
+      if (!st) return '-';
+      return showStat(st, scope === 'game' ? statsView[st.name] : allTimeView[st.name]);
+    },
+  };
+  const hudOptions = {
+    docs: optionDocs,
+    value: (id: string) => { const doc = optionDocs.find((o) => o.id === id); return doc ? optionValue(doc) : ''; },
+    choose: (id: string, value: string) => { const doc = optionDocs.find((o) => o.id === id); if (doc) chooseOption(doc, value); },
+  };
+  // The screen: its widgets, by name and as selves; their presses go to their scripts, then the scene's onPress.
+  let hud: Hud | undefined;
+  if (host.hud && scene.hud.length) {
+    hud = createHud(host.hud, scene.hud, theme, { press: (id) => pressWidget(id), reserve: scene.hudLayout === 'around', options: hudOptions, stats: hudStats });
+    const h = hud;
+    for (const doc of scene.hud) {
+      const handle = h.handles.get(doc.id)!;
+      things[doc.name] = handle;
+      selves[`widget:${doc.id}`] = handle;
+    }
+    lives.push({
+      handle: undefined, reset: () => h.reset(), save: () => h.save() as unknown as Record<string, unknown>,
+      load: (saved) => h.load(saved as never), redraw: () => undefined,
+    });
+  }
+
+  // The pages: each a layer of its own over everything, hidden till shown. Open ones are a stack.
+  const pageHuds = new Map<string, Hud>();
+  const pageHandles = new Map<string, PageHandle>();
+  const open: string[] = [];
+  const widgetDocs = new Map<string, { doc: WidgetDoc; page?: PageDoc }>(scene.hud.map((doc) => [doc.id, { doc }]));
+  for (const page of pages) {
+    const layer = host.hud ? createHud(host.hud, page.widgets, theme, { press: (id) => pressWidget(id), page: { backdrop: page.backdrop, color: page.color }, options: hudOptions, stats: hudStats }) : undefined;
+    if (layer) pageHuds.set(page.id, layer);
+    const items: Record<string, WidgetHandle> = {};
+    for (const doc of page.widgets) {
+      widgetDocs.set(doc.id, { doc, page });
+      const handle = layer?.handles.get(doc.id);
+      if (handle) { items[doc.name] = handle; selves[`widget:${doc.id}`] = handle; }
+    }
+    const handle: PageHandle = {
+      name: page.name,
+      get open() { return open.includes(page.id); },
+      show: () => showPage(page.id),
+      hide: () => hidePage(page.id),
+      items,
+    };
+    pageHandles.set(page.id, handle);
+    things[page.name] = handle;
+    selves[`page:${page.id}`] = handle;
+  }
+  const pageByName = (p: unknown) => (typeof p === 'string' ? pages.find((x) => x.name === p || x.id === p)
+    : pages.find((x) => pageHandles.get(x.id) === p));
+  function showPage(id: string): void {
+    if (!pageHuds.has(id) && !pages.some((p) => p.id === id)) return;
+    const at = open.indexOf(id);
+    if (at >= 0) open.splice(at, 1);
+    open.push(id);
+    pageHuds.get(id)?.setOpen(true);
+    refresh();
+    if (at < 0) {
+      emit('page', { page: pages.find((p) => p.id === id)?.name ?? id, open: true });
+      callObject(`page:${id}`, 'onShow');
+    }
+  }
+  function hidePage(id?: string): void {
+    const which = id ?? open[open.length - 1];
+    const at = which ? open.indexOf(which) : -1;
+    if (at < 0) return;
+    open.splice(at, 1);
+    pageHuds.get(which!)?.setOpen(false);
+    emit('page', { page: pages.find((p) => p.id === which)?.name ?? which, open: false });
+    callObject(`page:${which}`, 'onHide');
+  }
+  const hideAll = () => { while (open.length) hidePage(); };
+  /**
+   * Whether a script may go there: only along a script link from the scene in
+   * play or a page open over it - so the flow graph shows every way there is.
+   */
+  function mayGoTo(to: string, call: string): boolean {
+    if (mayGo({ scenes: [scene], pages }, scene.id, open, to)) return true;
+    const from = [scene.name, ...open.map((id) => pages.find((p) => p.id === id)?.name)].filter(Boolean).join('" or "');
+    host.log('error', `${call}: no script link leads there from "${from}". Add one in the Flow tab: drag "${scene.name}"'s + script link onto it.`);
+    return false;
+  }
+  /** What a widget's action does, after its scripts. */
+  function act(action: string, page?: PageDoc): void {
+    if (!action) return;
+    if (action === 'close') { hidePage(page?.id); return; }
+    if (action.startsWith('show:')) { showPage(action.slice(5)); return; }
+    if (action.startsWith('scene:')) { hideAll(); host.goto?.(action.slice(6)); }
+  }
+  // #endregion
+
+  const spriteOf = (c: CardLike | undefined): CardSprite | undefined =>
+    (c === undefined ? undefined : c instanceof CardSprite ? c : table.card(c.id));
+  const spritesOf = (what: CardLike | readonly CardLike[] | Zone | undefined): CardSprite[] => {
+    if (what === undefined || what === null) return [];
+    if (Array.isArray(what)) return what.map((c) => spriteOf(c)).filter((s): s is CardSprite => !!s);
+    if (what && typeof what === 'object' && 'list' in what) return [...(what as Zone).list];
+    const one = spriteOf(what as CardLike);
+    return one ? [one] : [];
+  };
+  const flatten = (list: readonly (Zone | Zone[])[]): Zone[] => list.flatMap((z) => (Array.isArray(z) ? z : [z]));
+  const cardsOf = (c: CardLike | readonly CardLike[]) => (Array.isArray(c) ? c : [c as CardLike]).map(dataOf);
+
+  let history!: History<Record<string, unknown>>;
+
+  /** The table turned round, if its option now says so: every zone reshaped (its cards follow), the felt repainted. */
+  function relayout(): void {
+    const want = wantMirror();
+    if (want === mirrored) return;
+    mirrorScene(scene);
+    mirrored = want;
+    for (const doc of scene.zones) {
+      flatZones({ [doc.id]: zones[doc.id] }).forEach((zone, i) => {
+        const { x, y } = instanceAt(doc, i);
+        if (zone instanceof Pile) zone.reshape({ x, y, fan: doc.fan });
+        else (zone as HandZone).reshape({ x, y, facing: doc.rotation });
+      });
+    }
+    felt.destroy();
+    felt = paintScene(board, scene, { live: true });
+    for (const live of lives) live.redraw();
+  }
+
+  /** The player chose: kept, the table laid out again if it says so, the scene told, the screen redrawn. */
+  function chooseOption(doc: OptionDoc, value: string): void {
+    if (!doc.choices.some((c) => c.value === value)) {
+      host.log('error', `setOption: "${value}" is not one of ${doc.name}'s choices: ${doc.choices.map((c) => `'${c.value}'`).join(', ')}.`);
+      return;
+    }
+    if (optionValue(doc) === value) return;
+    host.options?.set(doc.id, value);
+    emit('option', { name: doc.name, value });
+    relayout();
+    refresh();
+    void call('onOption', { name: doc.name, value });
+  }
+
+  /** The theme's style a script names - by its id or its name - if it is one of the kind asked for; else said, in the log. */
+  function effectStyle(kind: StyleKind, named: unknown, usage: string): UiStyle | undefined {
+    const st = theme.styles.find((x) => x.id === named || x.name === named);
+    if (!st) {
+      const of = theme.styles.filter((x) => x.kind === kind).map((x) => `'${x.id}'`).join(', ');
+      host.log('error', `${usage}: ${named === undefined ? 'the style must be named' : `there is no style ${JSON.stringify(named)}`} - the theme's ${kind} styles: ${of || 'none'}.`);
+      return undefined;
+    }
+    if (st.kind !== kind) { host.log('error', `${usage}: "${st.name}" is a ${st.kind} style, not a ${kind} one.`); return undefined; }
+    return st;
+  }
+  const zoneOf = (at: unknown): Zone | undefined => (table.zones as readonly Zone[]).find((z) => z === at);
+  /** Where a zone (its top card, or its middle when empty), a card or a point is on the board. */
+  function pointOf(at: unknown): { x: number; y: number } | undefined {
+    if (at instanceof CardSprite) return { x: at.x, y: at.y };
+    const zone = zoneOf(at);
+    if (zone) {
+      // Where the zone lays its top card - not where that card is now: in onEnter it may still be on its way.
+      if (zone.size) { const at = zone.places(zone.size)[zone.size - 1]; return { x: at.x, y: at.y }; }
+      const r = zone.bounds();
+      return { x: r.x + r.width / 2, y: r.y + r.height / 2 };
+    }
+    const p = at as { x?: unknown; y?: unknown } | null;
+    return p && typeof p.x === 'number' && typeof p.y === 'number' ? { x: p.x, y: p.y } : undefined;
+  }
+
+  // #region The script API: every name a script can use
+  const api: Record<string, unknown> = {
+    game: undefined, // set below, once the game exists
+    table, board, zones, state, seats,
+    SUITS, RANKS,
+    decks,
+    /** The deck a card is from. */
+    deckOf: (c: CardLike) => deckById((dataOf(c) as Card & { deck?: string }).deck),
+    /**
+     * Makes a new card and sends it to a zone: a copy of a card (of its deck),
+     * or { suit, rank } with opts.deck - the deck it is of, always named. It
+     * flies from opts.from (a point), or appears just above the zone.
+     * Resolves with the card once it has landed.
+     */
+    spawn: (face: Partial<Card> & { deck?: string } | CardSprite, to: Zone, options: Record<string, unknown> = {}) => {
+      const src = face instanceof CardSprite ? face.card as Card & { deck?: string } : face;
+      const named = options['deck'] as DeckHandle | string | undefined;
+      const deck = named !== undefined ? (typeof named === 'string' ? deckById(named) : named) : deckById(src.deck);
+      if (!to || !src.suit || !src.rank || !deck) {
+        host.log('error', 'spawn(face, zone, { deck }): the face needs a suit and a rank, the zone must be one, and the deck must be named'
+          + ' - in opts.deck, or by the card it copies.');
+        return Promise.resolve(undefined);
+      }
+      const data = {
+        suit: src.suit, rank: src.rank, faceUp: (options['faceUp'] as boolean | undefined) ?? !!src.faceUp,
+        id: `${deck.id}/${src.suit}-${src.rank}#${++spawned}`, deck: deck.id,
+      } as Card;
+      const from = (options['from'] as { x: number; y: number } | undefined) ?? (() => { const p = to.next(); return { x: p.x, y: p.y - 40 }; })();
+      const sprite = table.make(data, from);
+      const { deck: _d, from: _f, faceUp: _u, ...rest } = options;
+      if (!dealing) emit('spawn', { card: data.id, to: to.id });
+      return table.move([sprite], to, { spins: 0, arc: 10, duration: 260, ...rest, by: dealing ? 'deal' : 'api' }).then(() => sprite);
+    },
+    /**
+     * Takes cards out of play - one, a list, or a zone's - fading them away.
+     * Undo brings them back.
+     */
+    destroy: async (what: CardLike | readonly CardLike[] | Zone, options: { duration?: number } = {}) => {
+      const cards = spritesOf(what);
+      if (!cards.length) return;
+      const duration = options.duration ?? 220;
+      if (duration > 0) await board.tweens.to(cards, { alpha: 0, duration });
+      for (const c of cards) {
+        hiddenCards.delete(c);
+        if (table.card(c.card.id) === c) table.remove(c);
+      }
+      if (!dealing) emit('destroy', { count: cards.length });
+      // Only moves are recorded by themselves; this is a step of its own (or part of the group it is in).
+      if (!dealing && !history.grouping) history.commit('destroy');
+    },
+    /** A shuffled copy, by the game's seeded random. */
+    shuffle: <T>(items: readonly T[]) => shuffle(items, random),
+    random: () => random(),
+    ...cardHelpers,
+    /**
+     * Moves cards - one, a list, or everything in a zone - to a zone. They
+     * fly and land; the promise resolves when they have. The zone's rules
+     * are not asked: the script is the referee. `canMove` asks them.
+     */
+    move: (what: CardLike | readonly CardLike[] | Zone, to: Zone, options: Record<string, unknown> = {}) => {
+      const cards = spritesOf(what);
+      if (!cards.length || !to) return Promise.resolve();
+      return table.move(cards, to, { spins: 0, arc: 10, duration: 240, ...options, by: dealing ? 'deal' : 'api' });
+    },
+    /** Turns a card over - or to the side asked for. */
+    flip: async (c: CardLike, faceUp?: boolean) => {
+      const sprite = spriteOf(c);
+      if (!sprite) return;
+      if (faceUp !== undefined && sprite.card.faceUp === faceUp) return;
+      await flipCard(board, sprite, { lift: 10, ...(faceUp === undefined ? {} : { faceUp }) });
+      refreshVisibility();
+      if (!dealing) emit('flip', { card: sprite.card.id, faceUp: sprite.card.faceUp });
+      // Inside an action or a computer's turn, part of that step; else a step of its own.
+      if (!dealing && !history.grouping) history.commit('flip');
+    },
+    /** Whether a player could drop these cards on a zone: its `accepts` rule, asked. */
+    canMove: (c: CardLike | readonly CardLike[], to: Zone, from?: Zone) => !!to && to.accepts(cardsOf(c), from),
+    /** The first of these zones that would take these cards. */
+    firstAccepting: (list: readonly (Zone | Zone[])[], c: CardLike | readonly CardLike[], from?: Zone) => {
+      const cards = cardsOf(c);
+      return flatten(list).find((z) => z !== from && z.accepts(cards, from));
+    },
+    /** The seat whose turn it is; undefined without seats. */
+    whoseTurn,
+    /** Passes the turn: to the next seat in order, or to the one given. */
+    nextTurn: (seat?: SeatHandle) => passTurn(seat),
+    say: (text: unknown) => host.say(String(text)),
+    /** Records an event of the script's own - record('bonus', { points: 5 }) - for statistics over record:bonus. */
+    record: (name: unknown, fields: unknown = {}) => {
+      if (typeof name !== 'string' || !/^[A-Za-z_$][\w$]*$/.test(name)) { host.log('error', 'record(name, fields): the name must be a name: record(\'bonus\', { points: 5 }).'); return; }
+      const own = fields && typeof fields === 'object' ? fields as Record<string, unknown> : {};
+      const { type: _t, at: _a, name: _n, ...rest } = own;
+      emit('record', { ...rest, name });
+    },
+    /** The game's statistics, this game's: stats.flips. */
+    stats: statsView,
+    /** The game's statistics over every game kept, this one too: allTime.wins. */
+    allTime: allTimeView,
+    /** The player's options, by name: options.draw. Read only - setOption changes one. */
+    options: optionsView,
+    /** Sets one of the player's options, as a choice on a page would: kept, and onOption told. */
+    setOption: (name: unknown, value: unknown) => {
+      const doc = optionDocs.find((o) => o.name === name);
+      if (!doc) { host.log('error', `setOption: there is no option ${JSON.stringify(name)}. The game's: ${optionDocs.map((o) => o.name).join(', ') || 'none'}.`); return; }
+      chooseOption(doc, String(value));
+    },
+    /**
+     * An effect: a particle effect of the project's, named, let out at a zone, a card or a point. Not part of the game.
+     * Resolves when its last particle has gone.
+     */
+    burst: (at: unknown, name: unknown) => {
+      const doc = (host.particles ?? []).find((p) => p.name === name || p.id === name);
+      const point = pointOf(at);
+      if (!doc) {
+        host.log('error', `burst(at, effect): there is no particle effect ${JSON.stringify(name)} - the game's: ${(host.particles ?? []).map((p) => `'${p.name}'`).join(', ') || 'none'} (the Particles tab).`);
+        return Promise.resolve();
+      }
+      if (!point) { host.log('error', 'burst(at, effect): at must be a zone, a card or a point { x, y }.'); return Promise.resolve(); }
+      return particlesOf(board).burst(doc, point.x, point.y);
+    },
+    /**
+     * An effect: words rising off a zone, a card or a point { x, y } - a "+1" off the foundation - drawn in a
+     * float style of the theme, named. Not part of the game: undo does not bring it back.
+     */
+    float: (text: unknown, at: unknown, styleName: unknown) => {
+      const st = effectStyle('float', styleName, 'float(text, at, style)');
+      const point = pointOf(at);
+      if (!st) return;
+      if (!point) { host.log('error', 'float(text, at, style): at must be a zone, a card or a point { x, y }.'); return; }
+      toastsOf(board).float(String(text), point.x, point.y, {
+        duration: st.effect.duration, rise: st.effect.rise, size: st.size, style: styleDeclarations(theme, st).box, announce: false,
+      });
+    },
+    /** An effect: a banner over the table - "You win!" - in a banner style of the theme, named; it says where and for how long. */
+    banner: (text: unknown, styleName: unknown) => {
+      const st = effectStyle('banner', styleName, 'banner(text, style)');
+      if (!st) return;
+      toastsOf(board).show(String(text), {
+        place: st.effect.place, duration: st.effect.duration, style: styleDeclarations(theme, st).box, announce: true,
+      });
+    },
+    /** An effect: a zone or a card lit for a moment, in a glow style of the theme, named. Resolves when it has faded. */
+    glow: (at: unknown, styleName: unknown) => {
+      const st = effectStyle('glow', styleName, 'glow(at, style)');
+      const target = at instanceof CardSprite ? at : zoneOf(at);
+      if (!st) return Promise.resolve();
+      if (!target) { host.log('error', 'glow(at, style): at must be a zone or a card.'); return Promise.resolve(); }
+      return highlights(board).flash(target, { color: st.color, shape: st.effect.shape, spread: st.effect.spread }, st.effect.duration);
+    },
+    log: (...parts: unknown[]) => host.log('info', parts.map((p) => (typeof p === 'string' ? p : JSON.stringify(p))).join(' ')),
+    wait: (ms: number) => host.wait(ms),
+    /** Ends the game as lost now - the computer went out first - with what the player is told. Final: undo does not take it back. */
+    lose: (message?: unknown) => declareLoss(message === undefined ? undefined : String(message)),
+    /** Ends the game as won now, whatever `isWon` says. */
+    win: (message?: string) => declareWin(message),
+    /** Opens a page - by itself (mainMenu) or its name - over everything. */
+    showPage: (page: unknown) => {
+      const p = pageByName(page);
+      if (!p) { host.log('error', `showPage: there is no page ${String((page as PageHandle)?.name ?? page)}.`); return; }
+      if (mayGoTo(p.id, `showPage(${p.name})`)) showPage(p.id);
+    },
+    /** Closes a page; with none given, the one on top. */
+    hidePage: (page?: unknown) => hidePage(page === undefined ? undefined : pageByName(page)?.id),
+    /** Plays another scene, by its name. */
+    goto: (name: string) => {
+      const target = scenes.find((x) => x.name === name || x.id === name);
+      if (!target) { host.log('error', `goto: there is no scene "${name}".`); return; }
+      if (!mayGoTo(target.id, `goto('${target.name}')`)) return;
+      hideAll();
+      host.goto?.(target.id);
+    },
+    pages: [] as PageHandle[],
+  };
+  // #endregion
+
+  /** Template values, worked out again soon - once, however many things changed. */
+  let binds: Record<string, () => string> = {};
+  let refreshing = false;
+  const failedBinds = new Set<string>();
+  const refresh = () => {
+    if ((!hud && !pageHuds.size) || refreshing) return;
+    refreshing = true;
+    queueMicrotask(() => {
+      refreshing = false;
+      if (ended) return;
+      // A number in state that changed in play - a score, the moves - is an event.
+      const numbers = numbersNow();
+      if (current && !quiet && !dealing) {
+        for (const [key, to] of Object.entries(numbers)) {
+          const from = lastNumbers[key];
+          if (from !== undefined && from !== to) emit('state', { key, from, to, delta: Math.round((to - from) * 1e6) / 1e6 });
+        }
+      }
+      lastNumbers = numbers;
+      const values: Record<string, string> = {};
+      for (const [key, fn] of Object.entries(binds)) {
+        try {
+          values[key.slice('widget:'.length)] = fn();
+        } catch (error) {
+          values[key.slice('widget:'.length)] = '?';
+          // Said once, not every time it is shown.
+          if (!failedBinds.has(key)) { failedBinds.add(key); report(`${objectNames.get(key.slice(0, key.lastIndexOf(':'))) ?? key} · template`, error); }
+        }
+      }
+      // A stat's rise or fall floats its change - unless the table is being dealt or put back.
+      const effects = !quiet && !dealing;
+      hud?.render(values, effects);
+      for (const layer of pageHuds.values()) layer.render(values, effects);
+    });
+  };
+
+  // A template can read anything - state, a zone's size, a helper - and an async hook can change it long after
+  // the event that started it. So, besides after every event, a quiet look four times a second; the screen is
+  // only written to where its words have changed.
+  const poll = hud || pageHuds.size ? setInterval(refresh, 250) : undefined;
+
+  const objectNames = new Map<string, string>([
+    ...sceneObjects(scene).map((o) => [`${o.kind}:${o.id}`, o.name] as const),
+    ...pages.map((p) => [`page:${p.id}`, p.name] as const),
+    ...pages.flatMap((p) => p.widgets.map((w) => [`widget:${w.id}`, `${p.name}.${w.name}`] as const)),
+  ]);
+  // The script's own async work - a move, a flip, a wait - is part of the action under way, even when a hook
+  // starts it without returning it (onPress() { dealHand(); }): each step of such a chain awaits one of these,
+  // so the action waits on the next as it is made, and the whole chain is one undo.
+  for (const name of ['move', 'spawn', 'destroy', 'flip', 'wait'] as const) {
+    const fn = api[name] as (...args: unknown[]) => unknown;
+    api[name] = (...args: unknown[]) => track(fn(...args));
+  }
+
+  let hooks: Partial<Record<HookName, RuleFn>> = {};
+  let objectHooks: Record<string, Partial<Record<string, RuleFn>>> = {};
+  try {
+    const ran = compiled.scene.run(api, things, selves, (key, error) => report(`${objectNames.get(key) ?? key} · script`, error));
+    hooks = ran.hooks;
+    defined = ran.rules;
+    objectHooks = ran.objects;
+    binds = ran.binds;
+  } catch (error) {
+    report('Scene script', error);
+  }
+
+  // #region Actions: what a player does is one undo step
+  /**
+   * The player's action under way: the hooks' work it is waiting on. A tap,
+   * a drop, a press is one undo step - everything its hooks do, awaits and
+   * all, and every hook those set off, the turn passed included - closed
+   * when the last of it settles. While one is under way the table takes no
+   * more input, undo waits, and a computer's turn waits to begin.
+   */
+  let acting: Set<Promise<unknown>> | null = null;
+  let afterActing: (() => void)[] = [];
+  /** Resolves once no action is under way. */
+  const whenIdle = () => (acting ? new Promise<void>((resolve) => afterActing.push(resolve)) : Promise.resolve());
+
+  /** Work the script started: part of the action under way, if there is one. */
+  function track<T>(work: T): T {
+    if (acting && work instanceof Promise) acting.add(work.catch(() => undefined));
+    return work;
+  }
+
+  function action(label: string, run: () => void): void {
+    // Inside an action already (a hook a move set off): part of it.
+    if (acting) { run(); return; }
+    const waiting = new Set<Promise<unknown>>();
+    acting = waiting;
+    // Joining: the drop or tap that started it is the step's first move.
+    history.begin(label, { join: true });
+    undoButtons();
+    try {
+      run();
+    } catch (error) {
+      report(label, error);
+    }
+    void (async () => {
+      try {
+        // Over when the script's work has gone quiet: nothing it started is still running, and - a macrotask
+        // later, once every microtask has run - nothing new has been started. A chain that awaits something of
+        // its own first (await refill(), which returns at once) has reached its next move by then.
+        for (;;) {
+          while (waiting.size) {
+            const now = [...waiting];
+            waiting.clear();
+            await Promise.allSettled(now);
+          }
+          await new Promise<void>((resolve) => setTimeout(resolve, 0));
+          if (!waiting.size) break;
+        }
+      } finally {
+        if (acting === waiting) acting = null;
+        if (!ended) history.end();
+        const next = afterActing;
+        afterActing = [];
+        for (const go of next) go();
+        undoButtons();
+        host.changed?.();
+        refresh();
+      }
+    })();
+  }
+  // #endregion
+
+  /** Runs a hook, reporting what it throws (or rejects with) against `where`. */
+  const invoke = (hook: RuleFn | undefined, where: string, args: unknown[]): unknown => {
+    if (!hook) return undefined;
+    try {
+      const out = hook(...args);
+      // The screen shows what a hook changed - now, and again when an async one is done.
+      refresh();
+      if (out instanceof Promise) {
+        const settled = out.catch((error) => { report(where, error); }).finally(refresh);
+        // Part of the player's action under way, if there is one: it is not over till this is.
+        acting?.add(settled);
+        return settled;
+      }
+      return out;
+    } catch (error) {
+      report(where, error);
+      refresh();
+      return undefined;
+    }
+  };
+
+  function pressWidget(id: string): void {
+    const found = widgetDocs.get(id);
+    if (!found) return;
+    // A page's widgets work whenever the page is open - a menu before the deal, Play Again after the win.
+    // The HUD's are part of the game: not while it is dealing, won, a computer's turn, or a page is open.
+    if (!found.page) {
+      // Pressed while the last action is still settling (the cards just turned still flying): pressed once it has.
+      if (acting) { void whenIdle().then(() => pressWidget(id)); return; }
+      if (dealing || history.busy || (won || lost) || open.length) return;
+      if (seats.length && (thinking || whoseTurn()?.ai)) return;
+    }
+    const handle = (found.page ? pageHuds.get(found.page.id) : hud)?.handles.get(id) as WidgetHandle | undefined;
+    if (!handle || !handle.enabled) return;
+    const what = found.doc.action;
+    emit('press', { button: found.doc.name });
+    // Undo and redo are not actions of their own - they go back along the steps - so they come after the press's.
+    if (what === 'undo' || what === 'redo') {
+      action(`press ${found.doc.name}`, () => {
+        if (callObject(`widget:${id}`, 'onPress') !== true) call('onPress', handle);
+      });
+      void whenIdle().then(() => (what === 'undo' ? game.undo() : game.redo()));
+      return;
+    }
+    action(`press ${found.doc.name}`, () => {
+      if (callObject(`widget:${id}`, 'onPress') !== true) {
+        call('onPress', handle);
+        act(what, found.page);
+      }
+    });
+  }
+  /** The scene script's hook. */
+  const call = (name: HookName, ...args: unknown[]): unknown => invoke(hooks[name], name, args);
+  /** An object's own hook. */
+  const callObject = (key: string, name: string, ...args: unknown[]): unknown =>
+    invoke(objectHooks[key]?.[name], `${objectNames.get(key) ?? key} · ${name}`, args);
+  const hasObjectHook = (key: string, name: string) => !!objectHooks[key]?.[name];
+
+  function declareWin(message?: string): void {
+    if (won || ended) return;
+    won = true;
+    turnToken++;
+    if (current) {
+      wonAfter = Math.round(performance.now() - dealtAt);
+      current.won = true;
+      current.result = 'won';
+      const moves = current.events.filter((e) => e.type === 'move' && e['by'] !== 'api').length;
+      emit('won', { duration: wonAfter, moves });
+      save();
+    }
+    const text = message ?? 'You win!';
+    void host.wait(500).then(async () => {
+      if (!won || ended) return;
+      // Once onWin is done - awaits and all: a script that awaits its confetti has it seen before the page.
+      await call('onWin');
+      if (!won || ended) return;
+      // The scene's won page, if it has one; else the host's banner.
+      const page = pages.find((p) => p.id === scene.wonPage);
+      if (page) showPage(page.id);
+      else host.won?.(text);
+    });
+  }
+
+  function declareLoss(message?: string): void {
+    if (won || lost || ended) return;
+    lost = true;
+    turnToken++;
+    if (current) {
+      const after = Math.round(performance.now() - dealtAt);
+      wonAfter = after;
+      current.result = 'lost';
+      emit('lost', { duration: after, moves: current.events.filter((e) => e.type === 'move' && e['by'] !== 'api').length });
+      save();
+    }
+    void host.wait(500).then(async () => {
+      if (ended) return;
+      await call('onLose');
+      if (!ended) (host.lost ?? host.won)?.(message ?? 'You lost.');
+    });
+  }
+
+  // #region Turns
+  function passTurn(seat?: SeatHandle): void {
+    if (!seats.length || (won || lost)) return;
+    const next = seat ? seats.indexOf(seat) : (turn + 1) % seats.length;
+    if (next < 0) { host.log('error', 'nextTurn: that is not one of the seats.'); return; }
+    turn = next;
+    if (!whoseTurn().ai) lastHuman = whoseTurn();
+    refreshVisibility();
+    host.changed?.();
+    refresh();
+    // Passed during the deal: the turn begins when the deal is done.
+    if (!dealing) void beginTurn(++turnToken);
+  }
+
+  /** A turn starts: `onTurn(seat)`, then - for an AI seat - `aiTurn(seat)`, as one undo step. */
+  async function beginTurn(token: number): Promise<void> {
+    // After whatever passed the turn has finished.
+    await Promise.resolve();
+    if (token !== turnToken || ended) return;
+    const seat = whoseTurn();
+    const key = `seat:${seat.id}`;
+    emit('turn', { seat: seat.id, ai: !!seat.ai });
+    if ((await callObject(key, 'onTurn')) !== true) await call('onTurn', seat);
+    if (!seat.ai) return;
+    // A computer seat plays by its own aiTurn - and only by that.
+    if (!hasObjectHook(key, 'aiTurn')) {
+      host.log('error', `${seat.title} is played by the computer, but the seat "${seat.id}" has no aiTurn: it cannot play. Give it one (Details › Script).`);
+      return;
+    }
+    await host.wait(450);
+    // Not till the player's action has quite finished: the computer's turn is a step of its own.
+    await whenIdle();
+    if (token !== turnToken || ended || (won || lost)) return;
+    thinking = true;
+    host.changed?.();
+    undoButtons();
+    try {
+      await history.group(async () => { await callObject(key, 'aiTurn'); }, `${seat.id}'s turn`);
+    } finally {
+      thinking = false;
+      host.changed?.();
+      undoButtons();
+    }
+  }
+  // #endregion
+
+  history = createHistory<Record<string, unknown>>(table, {
+    game: {
+      save: () => JSON.parse(JSON.stringify({ state, turn, lives: lives.map((l) => l.save()) })) as Record<string, unknown>,
+      load: (saved) => {
+        for (const key of Object.keys(state)) delete state[key];
+        Object.assign(state, saved['state']);
+        turn = typeof saved['turn'] === 'number' ? saved['turn'] : turn;
+        const looks = (saved['lives'] ?? []) as Record<string, unknown>[];
+        lives.forEach((l, i) => { if (looks[i]) l.load(looks[i]); });
+      },
+    },
+  });
+  /** Undo and Redo buttons are disabled when there is nothing to undo or redo - or an action is under way. */
+  const undoButtons = () => {
+    for (const [id, { doc, page }] of widgetDocs) {
+      if (doc.action !== 'undo' && doc.action !== 'redo') continue;
+      const can = !acting && !thinking && (doc.action === 'undo' ? history.canUndo : history.canRedo);
+      (page ? pageHuds.get(page.id) : hud)?.setAvailable(id, can);
+    }
+  };
+  const offHistory = history.on('change', () => { host.changed?.(); undoButtons(); refresh(); });
+  undoButtons();
+
+  const offTap = table.on('tap', ({ card, zone, pointer }) => {
+    if (dealing || history.busy || (won || lost)) return;
+    if (seats.length && (thinking || whoseTurn()?.ai)) return;
+    // A button, then a scripted label, are on top of the felt; a card or a zone's place is under them.
+    const button = card ? undefined : buttons.find((b) => b.hit(pointer.x, pointer.y));
+    if (button) {
+      button.flash();
+      emit('press', { button: button.doc.name });
+      action(`press ${button.doc.name}`, () => {
+        if (callObject(`button:${button.doc.id}`, 'onPress') !== true) call('onPress', button.handle);
+      });
+      return;
+    }
+    const label = card ? undefined : labelAt(pointer.x, pointer.y);
+    if (label) {
+      action('tap a label', () => { callObject(`label:${label.doc.id}`, 'onTap'); });
+      return;
+    }
+    const data = card ? dataOf(card) : undefined;
+    const doc = zone && docOf.get(zone);
+    emit('tap', { card: card?.card.id ?? '', zone: zone?.id ?? '' });
+    action('tap', () => {
+      if (doc && callObject(`zone:${doc.id}`, 'onTap', data, zone) === true) return;
+      call('onTap', data, zone);
+    });
+  });
+  const offMove = table.on('move', (move: TableMove) => {
+    refreshVisibility();
+    refresh();
+    if (move.by !== 'sync' && move.by !== 'deal' && !dealing) {
+      emit('move', { count: move.cards.length, cards: idsOf(move.cards), from: move.from?.id ?? '', to: move.to?.id ?? '', by: move.by });
+    }
+    if (move.by !== 'sync' && move.by !== 'deal') {
+      const hooksOf = () => {
+        const info = { cards: move.cards.map(dataOf), from: move.from, to: move.to, by: move.by };
+        const from = move.from && docOf.get(move.from);
+        const to = move.to && docOf.get(move.to);
+        if (from) callObject(`zone:${from.id}`, 'onLeave', info);
+        if (to) callObject(`zone:${to.id}`, 'onEnter', info);
+        call('onMove', info);
+        // A deck whose home has just run out.
+        if (move.from?.empty) for (const deck of decks) if (deck.home === move.from) callObject(`deck:${deck.id}`, 'onEmpty', move.from);
+      };
+      // A drop (or a flick, or a tap-move) is the player's own: an action, the move its first step. The
+      // script's moves are part of whatever is under way - an action, a computer's turn.
+      if (move.by === 'drag' || move.by === 'flick' || move.by === 'tap') action(`move by ${move.by}`, hooksOf);
+      else hooksOf();
+    }
+    if (dealing || !hooks.isWon) return;
+    const now = !!call('isWon');
+    if (now && move.by !== 'sync') declareWin();
+    else if (!now) won = false;
+  });
+  const offTake = table.on('take', ({ cards, from }) => {
+    emit('pickup', { count: cards.length, cards: idsOf(cards), from: from?.id ?? '' });
+  });
+  const offRefuse = table.on('refuse', ({ cards, from, to }) => {
+    emit('refuse', { count: cards.length, from: from?.id ?? '', to: to?.id ?? '' });
+  });
+  // A card flicked at the one place that takes it flies there; flicked at none, it comes back (no card lies loose).
+  table.draggable({ flick: { loose: false } });
+
+  /** After undo or redo: an AI's turn is never stopped in, so keep going till a person's. */
+  async function travel(kind: 'undo' | 'redo', step: () => Promise<boolean>, more: () => boolean): Promise<boolean> {
+    if (thinking || lost) return false;
+    // An action under way finishes first: undo takes back the whole of it.
+    await whenIdle();
+    turnToken++;
+    const loud = hush();
+    let ok: boolean;
+    let steps = 0;
+    try {
+      ok = await step();
+      if (ok) steps++;
+      while (ok && seats.length && whoseTurn()?.ai && more()) { ok = await step(); if (ok) steps++; }
+    } finally {
+      if (steps) emit(kind, { steps });
+      refresh();
+      queueMicrotask(loud);
+    }
+    if (seats.length && whoseTurn()?.ai) void beginTurn(++turnToken);
+    if (whoseTurn() && !whoseTurn().ai) lastHuman = whoseTurn();
+    refreshVisibility();
+    host.changed?.();
+    return ok;
+  }
+
+  const game: Game = {
+    table, history, zones, state, seats,
+    get seed() { return seed; },
+    get won() { return won; },
+    get lost() { return lost; },
+    get turn() { return whoseTurn(); },
+    get thinking() { return thinking; },
+    get openPages() { return [...open]; },
+    get record() { return current; },
+    get elapsed() { return current ? wonAfter ?? Math.round(performance.now() - dealtAt) : undefined; },
+    showPage,
+    async newGame(next = Math.floor(Math.random() * 1e6)) {
+      hideAll();
+      finishRecord();
+      current = undefined;
+      lost = false;
+      wonAfter = undefined;
+      seed = next;
+      random = seeded(seed);
+      won = false;
+      turnToken++;
+      turn = firstTurn();
+      lastHuman = seats[turn]?.ai ? undefined : seats[turn];
+      const loud = hush();
+      await table.run(async () => {
+        table.clear();
+        hiddenCards.clear();
+        for (const key of Object.keys(state)) delete state[key];
+        for (const live of lives) live.reset();
+        history.begin('deal');
+        dealing = true;
+        try {
+          // Each deck's home zone gets it, shuffled - decks that share one, shuffled together (a two-colour shoe).
+          const homes = new Map<Zone, Card[]>();
+          for (const deck of decks) if (deck.home) homes.set(deck.home, [...(homes.get(deck.home) ?? []), ...deck.cards()]);
+          for (const [home, cards] of homes) home.put(shuffle(cards, random));
+          refreshVisibility();
+          // The deal is seen: not run while the cards' art is still being painted (a first load, a deck not drawn
+          // before), which deals them invisibly and shows them already dealt.
+          if (!(await cardsRevealed(board, table.cards, ART_WAIT))) {
+            host.log('error', `The cards' art took over ${ART_WAIT / 1000} seconds to draw: dealt without waiting longer.`);
+          }
+          if (ended) return;
+          // A new record: the game begins as its deal does.
+          dealtAt = performance.now();
+          if (host.records) {
+            current = { id: `g${Date.now().toString(36)}${Math.random().toString(36).slice(2, 6)}`, project: host.records.project, scene: scene.name,
+              seed, started: Date.now(), ended: null, won: false, events: [] };
+            emit('game', { scene: scene.name, seed });
+          }
+          await call('setup');
+        } finally {
+          dealing = false;
+          refreshVisibility();
+          history.reset();
+          host.changed?.();
+          lastNumbers = numbersNow();
+          refresh();
+          queueMicrotask(loud);
+        }
+      });
+      // The declared first turn begins once the deal is done.
+      if (whoseTurn() && !(won || lost)) void beginTurn(++turnToken);
+    },
+    undo: () => travel('undo', () => history.undo(), () => history.canUndo),
+    redo: () => travel('redo', () => history.redo(), () => history.canRedo),
+    destroy() {
+      finishRecord();
+      ended = true;
+      offTap();
+      offMove();
+      offTake();
+      offRefuse();
+      offRecords?.();
+      offHistory();
+      history.destroy();
+      table.destroy();
+      paints.destroy();
+      clearInterval(poll);
+      hud?.destroy();
+      for (const layer of pageHuds.values()) layer.destroy();
+    },
+  };
+  api['game'] = game;
+  (api['pages'] as PageHandle[]).push(...pageHandles.values());
+  return { ok: true, game };
+}
+
+/** The editor's still picture of a scene: its layout, with a few sample cards in each zone. */
+export function previewScene(board: Board, scene: SceneDoc, loaded?: () => void): () => void {
+  const sample = sceneCards(scene) as Card[];
+  const table = createTable(board, { cards: sample, styleOf: deckStyles(scene.decks) });
+  const paints = paintScene(board, scene, { loaded });
+  const zones = buildZones(table, scene);
+  let n = 0;
+  for (const doc of scene.zones) {
+    const list = flatZones({ [doc.id]: zones[doc.id] });
+    for (const zone of list) {
+      const fanned = doc.kind === 'hand' || doc.fan !== 'none';
+      const count = doc.kind === 'hand' ? 5 : fanned ? 3 : 1;
+      if (!sample.length) continue; // no decks: nothing to show
+      const cards = Array.from({ length: count }, () => {
+        // The deck that starts here shows its own cards; elsewhere, a mix.
+        const own = scene.decks.find((d) => d.startsIn === doc.id);
+        const pool = own ? sample.filter((c) => (c as Card & { deck?: string }).deck === own.id) : sample;
+        const card = { ...pool[(n++ * 7) % pool.length] };
+        card.id = `${card.id}-preview-${n}`;
+        // Shown the way the zone turns them; "as it is" shows a face, so the look is visible.
+        card.faceUp = doc.facing !== 'down';
+        if (fanned && doc.facing === 'keep') card.faceUp = true;
+        return card;
+      });
+      const sprites = zone.put(cards);
+      // A hidden zone, as everyone but its owner sees it.
+      if (doc.hidden) for (const sprite of sprites) sprite.setDisplayFace(false);
+    }
+  }
+  return () => {
+    table.destroy();
+    paints.destroy();
+  };
+}
