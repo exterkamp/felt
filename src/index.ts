@@ -99,6 +99,8 @@ export {
   captureTable, cloneState, diffStates, isTableState, restoreTable, sameState, stateFits, tableFits,
 } from './table/state.js';
 export type { LooseCard, RestoreOptions, StateDiff, TableState } from './table/state.js';
+export { Turns } from './table/turns.js';
+export type { PassTo, TurnChange, TurnEvents, TurnsOptions, TurnsSave } from './table/turns.js';
 export { History, createHistory, isSavedHistory } from './table/history.js';
 export type {
   GameState, HistoryChange, HistoryOptions, HistoryStep, MoveRecord, SavedHistory,

@@ -31,7 +31,9 @@ nothing at all. It is 21 kB gzipped, with no dependencies.
   can move where. Drag, flick and tap-to-move all ask those rules, and
   `sync` shows a game state that lives anywhere.
 - **Game plumbing.** Undo and redo, saves that resume on reload,
-  selection and hints, and readouts, toasts and screen-reader announcements.
+  selection and hints, turns (`Turns`: passing, skipping, reversing, rounds
+  and a turn's phases), and readouts, toasts and screen-reader
+  announcements.
 - **More than cards.** Chips that make change, a dealer button, seeded dice
   and a cribbage peg board.
 - **Paint for the felt.** Lettering, outlines, SVG art and nine classic
