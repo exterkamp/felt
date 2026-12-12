@@ -246,6 +246,19 @@ describe('object scripts', () => {
     expect(ran.hooks.onTap).toBeUndefined();
   });
 
+  it('never hands an object the scene\'s own hook of that name - in scope there, but not the object\'s', () => {
+    const s = scene();
+    s.script = 'function onTap() { return "scene"; }\nfunction onLeave() {}';
+    const compiled = compileScene(s);
+    expect(compiled.ok).toBe(true);
+    if (!compiled.ok) return;
+    const ran = compiled.scene.run({ ...cardHelpers }, {}, { 'zone:stock': { n: 21 }, 'button:b1': { text: 'Go' } });
+    expect(ran.hooks.onTap!()).toBe('scene');
+    // The zone declares its own onTap (it wins) but no onLeave: the scene's function of that name is not its.
+    expect(ran.objects['zone:stock'].onLeave).toBeUndefined();
+    expect(ran.objects['button:b1'].onTap).toBeUndefined();
+  });
+
   it('reports a syntax error against the object and its line', () => {
     const s = scene();
     s.buttons[0].script = 'function onPress() {\n  say(\n}';

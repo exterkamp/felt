@@ -29,11 +29,11 @@ import { type PageDoc, type SceneDoc, objectKey, sceneNames, sceneObjects, templ
 export const API_NAMES = [
   'game', 'table', 'board', 'zones', 'state', 'shuffle', 'rank', 'isRed', 'isBlack', 'colorOf', 'sameColor',
   'move', 'flip', 'say', 'log', 'wait', 'random', 'firstAccepting', 'canMove', 'follows', 'inSequence',
-  'seats', 'whoseTurn', 'nextTurn', 'win', 'SUITS', 'RANKS', 'spawn', 'destroy', 'decks', 'deckOf',
+  'seats', 'whoseTurn', 'nextTurn', 'turns', 'win', 'SUITS', 'RANKS', 'spawn', 'destroy', 'decks', 'deckOf',
   'showPage', 'hidePage', 'goto', 'pages', 'float', 'banner', 'glow', 'burst', 'options', 'setOption', 'record', 'stats', 'allTime', 'lose',
 ] as const;
 
-export const HOOK_NAMES = ['setup', 'onTap', 'onMove', 'isWon', 'onWin', 'onTurn', 'onPress', 'onOption', 'onEvent', 'onLose'] as const;
+export const HOOK_NAMES = ['setup', 'onTap', 'onMove', 'isWon', 'onWin', 'onTurn', 'onTurnEnd', 'onRound', 'onPhase', 'onPress', 'onOption', 'onEvent', 'onLose'] as const;
 export type HookName = (typeof HOOK_NAMES)[number];
 
 /**
@@ -202,7 +202,8 @@ export function compileSceneSource(scene: SceneDoc, pages: readonly PageDoc[] = 
     const problem = check(o.script, 'self', { part: 'object', object: key, name: o.name });
     if (problem) { problems.push(problem); continue; }
     const hookNames = OBJECT_HOOKS[o.kind as ObjectKind].map((h) => h.name);
-    const returns = hookNames.map((h) => `${h}: typeof ${h} === 'function' ? ${h} : undefined`).join(', ');
+    // Its own hooks only: a hook the scene's script defines is in scope here too, and is the scene's, not the object's.
+    const returns = hookNames.map((h) => `${h}: typeof ${h} === 'function' && ${h} !== __outer.${h} ? ${h} : undefined`).join(', ');
     const k = JSON.stringify(key);
     objects.push(`try { __objects[${k}] = (function (self) {\n"use strict";\n${o.script}\n;return { ${returns} };\n})(__selves[${k}]); }`
       + ` catch (__error) { __fail(${k}, __error); }`);
@@ -241,7 +242,10 @@ export function compileSceneSource(scene: SceneDoc, pages: readonly PageDoc[] = 
 
   const hooks = HOOK_NAMES.map((h) => `${h}: typeof ${h} === 'function' ? ${h} : undefined`).join(', ');
   const show = 'const __show = (v) => (v === undefined || v === null ? \'\' : typeof v === \'number\' ? String(Math.round(v * 100) / 100) : String(v));';
-  const source = `"use strict";\n${preamble}${scene.script}\n;const __objects = {};\n${objects.join('\n')}\n`
+  // Every object hook name as the scene's script has it (a function it defines, or nothing): see `returns` above.
+  const outer = [...new Set(Object.values(OBJECT_HOOKS).flatMap((list) => list.map((h) => h.name)))]
+    .map((h) => `${h}: typeof ${h} === 'function' ? ${h} : undefined`).join(', ');
+  const source = `"use strict";\n${preamble}${scene.script}\n;const __outer = { ${outer} };\nconst __objects = {};\n${objects.join('\n')}\n`
     + `const __binds = {};\n${show}\n${binds.join('\n')}\n`
     + `return { hooks: { ${hooks} }, rules: { ${rules.join(',\n')} }, objects: __objects, binds: __binds };`;
   try {

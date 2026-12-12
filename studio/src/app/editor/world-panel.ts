@@ -130,6 +130,16 @@ import { EditorStore } from './editor.store';
                 <option value="turn" [selected]="s.viewer === 'turn'">Whoever's turn it is</option>
               </select>
             </div>
+            <label for="w-phases">Phases</label>
+            <div class="val">
+              <input id="w-phases" class="ue-input mono" spellcheck="false" placeholder="none: a turn is one step" [value]="s.phases.join(', ')"
+                (change)="store.updateScene({ phases: phaseList($event) }, true)" />
+            </div>
+            @if (phaseProblem(); as p) { <p class="wide error" role="alert">{{ p }}</p> }
+            <p class="wide hint" style="margin:0">
+              The steps of every turn, in order, by comma - draw, play, discard. Each turn starts at the first;
+              turns.nextPhase() goes on, and onPhase hears it. Scripts read turns.phase.
+            </p>
             <p class="wide hint" style="margin:0">
               Whose eyes the screen is, for hidden zones: one seat's - a game of you against computers - or, passing one
               device round, whoever's turn it is (through a computer's turn, the last person's).
@@ -168,6 +178,17 @@ export class WorldPanel {
     const s = this.store.scene();
     return !!s && s.seats.some((x) => x.id === s.firstSeat);
   });
+  /** What is wrong with the declared phases. */
+  protected readonly phaseProblem = computed(() => {
+    const p = this.store.scene()?.phases ?? [];
+    if (p.some((x) => !x)) return 'A phase has no name.';
+    return new Set(p).size !== p.length ? 'Two phases have one name.' : '';
+  });
+  /** The phases typed, one per comma - kept as typed (an empty one is said, not dropped), none for nothing. */
+  protected phaseList(event: Event): string[] {
+    const raw = (event.target as HTMLInputElement).value;
+    return raw.trim() ? raw.split(',').map((x) => x.trim()) : [];
+  }
   protected readonly deckNames = computed(() => this.store.scene()?.decks.map((d) => d.id).join(', ') ?? '');
 
   protected readonly aroundHint = "The table is fitted between the screen's top and bottom rows: nothing there covers it.";

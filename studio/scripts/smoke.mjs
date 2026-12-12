@@ -990,6 +990,56 @@ check(await until(`!!document.querySelector('app-scene-viewport .banner')?.textC
 check(await evaluate(`__editor.store.lines().every((l) => l.level !== 'error')`), `no script errors (${await evaluate(`__editor.store.lines().filter((l) => l.level === 'error').map((l) => l.text).join(' | ').slice(0, 200)`)})`);
 await clickText('Stop', '.toolbar button');
 
+// --- turn hooks: the engine's Turns, as a script hears it -----------------------
+console.log('\nTurns: onTurnEnd, onRound, onPhase, and the turns API');
+await evaluate(`(() => { const st = __editor.store; const sc = st.scene();
+  st.updateScene({ phases: ['ask', 'answer'], script: sc.script + \`
+globalThis.__turnsApi = turns;
+async function onTurnEnd(seat) {
+  record('ended', { seat: seat.id, still: whoseTurn() === seat ? 1 : 0, phase: turns.phase });
+  await wait(120);
+  record('endDone', { seat: seat.id });
+}
+function onRound(round) { record('roundHeard', { round, whose: whoseTurn().id }); }
+function onPhase(phase, seat) { record('phaseHeard', { phase, seat: seat.id }); }
+\` }, true); })()`);
+check(await until(`__editor.store.compiled()?.ok`, 3000), 'a scene with phases and the new hooks compiles');
+await clickText('Play', '.toolbar button');
+check(await until(`${fg}?.turn?.id === 'you' && !${fg}.thinking && !${fg}.table.busy && ${fg}.zones.pond.size === 38`, 15000), 'dealt: your turn');
+const tp = await evaluate(`(() => { const T = globalThis.__turnsApi; const r = { phase0: T.phase, round0: T.round, count0: T.count, next: T.next.id, phases: [...T.phases] };
+  r.phase1 = T.nextPhase(); r.last = T.nextPhase() ?? null; r.phaseNow = T.phase; return r; })()`);
+check(tp.phase0 === 'ask' && tp.phase1 === 'answer' && tp.last === null && tp.phaseNow === 'answer' && tp.round0 === 1 && tp.count0 === 1 && tp.next === 'computer',
+  `a turn starts at its first phase, nextPhase goes on and stops at the last; round 1, the computer next (${JSON.stringify(tp)})`);
+const mark = await evaluate(`${fg}.record.events.length`);
+await evaluate(`globalThis.__turnsApi.pass()`);
+check(await until(`(() => { const g = ${fg}; return g.turn?.id === 'you' && !g.thinking && !g.table.busy && g.record.events.slice(${mark}).some((e) => e.type === 'turn' && e.seat === 'you'); })()`, 30000),
+  'passed: the computer plays its turn and passes it back');
+const tev = await evaluate(`${fg}.record.events.slice(${mark}).flatMap((e) => {
+  if (e.type === 'turnEnd') return ['turnEnd:' + e.seat];
+  if (e.type === 'turn') return ['turn:' + e.seat + ':r' + e.round];
+  if (e.type === 'round') return ['round:' + e.round];
+  if (e.type === 'record' && e.name === 'ended') return ['ended:' + e.seat + ':' + e.phase + ':still' + e.still];
+  if (e.type === 'record' && e.name === 'endDone') return ['endDone:' + e.seat];
+  if (e.type === 'record' && e.name === 'roundHeard') return ['roundHeard:' + e.round + ':' + e.whose];
+  return []; })`);
+const at = (x) => tev.indexOf(x);
+check(at('turnEnd:you') === 0 && at('ended:you:answer:still1') === 1 && at('endDone:you') === 2 && at('turn:computer:r1') === 3,
+  `your turn ends first: onTurnEnd hears it while it is still yours, in its last phase, and the computer's turn waits for it to finish (${tev.slice(0, 5).join(' → ')})`);
+const ri = tev.findIndex((x) => x.startsWith('round:'));
+check(ri > 3 && tev[ri] === 'round:2' && tev[ri + 1] === 'roundHeard:2:you' && tev[ri + 2] === 'turn:you:r2',
+  `back round to you is round 2: onRound before your onTurn (${tev.slice(Math.max(0, ri - 1), ri + 3).join(' → ')})`);
+check(await evaluate(`globalThis.__turnsApi.phase === 'ask' && globalThis.__turnsApi.round === 2`), 'and the new turn starts at its first phase again');
+await evaluate(`${fg}.undo()`);
+check(await until(`(() => { const T = globalThis.__turnsApi; return T.current?.id === 'you' && T.round === 1 && T.count === 1 && !${fg}.thinking && !${fg}.table.busy; })()`, 8000),
+  `undo takes the turn order back with the cards: your first turn, round 1 (${await evaluate(`JSON.stringify({ who: globalThis.__turnsApi.current?.id, round: globalThis.__turnsApi.round, count: globalThis.__turnsApi.count })`)})`);
+check(await evaluate(`__editor.store.lines().every((l) => l.level !== 'error')`), `no script errors through passing, rounds and undo (${await evaluate(`__editor.store.lines().filter((l) => l.level === 'error').map((l) => l.text).join(' | ').slice(0, 300)`)})`);
+const ta = await evaluate(`(() => { const T = globalThis.__turnsApi; const errs0 = __editor.store.lines().filter((l) => l.level === 'error').length; T.again(); const d0 = T.direction; T.reverse();
+  return { who: T.current.id, count: T.count, round: T.round, d0, d1: T.direction, bad: T.setPhase('nap'), errs: __editor.store.lines().filter((l) => l.level === 'error').length - errs0,
+    said: __editor.store.lines().filter((l) => l.level === 'error').map((l) => l.text).slice(-2) }; })()`);
+check(ta.who === 'you' && ta.count === 2 && ta.round === 1 && ta.d0 === 1 && ta.d1 === -1 && ta.bad === false && ta.errs === 1,
+  `again: your turn once more, no new round; reverse turns the order round; a phase not declared is an error said (${JSON.stringify(ta)})`);
+await clickText('Stop', '.toolbar button');
+
 console.log('\nBlackjack: two decks, spawn and destroy');
 await clickText('Stop', '.toolbar button');
 await sleep(600);

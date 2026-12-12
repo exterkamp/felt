@@ -1,6 +1,6 @@
 import {
-  type Board, type Card, type CardStyle, CardSprite, type DeckTheme, type FeltPaint, type History, RANKS, SUITS, type Table, type TableMove, type Zone,
-  createHistory, createTable, flipCard, seeded, shuffle,
+  type Board, type Card, type CardStyle, CardSprite, type DeckTheme, type FeltPaint, type History, type PassTo, RANKS, SUITS, type Table, type TableMove,
+  Turns, type TurnsSave, type Zone, createHistory, createTable, flipCard, seeded, shuffle,
 } from '@exterkamp/felt';
 import { type CompiledScene, type HookName, type RuleFn, compileScene, describeProblem } from '../project/compile.js';
 import { mayGo } from '../project/flow.js';
@@ -26,7 +26,9 @@ import { PaintSet, type ZoneHandle, buildZones, depthOf, flatZones, paintButton,
 //
 // With seats, the game has turns: one seat at a time may touch the cards,
 // and only its own zones and everyone's; an AI seat's turn is the script's
-// `aiTurn(seat)`. A hidden zone shows its faces only to its owner - the
+// `aiTurn(seat)`. The order is the engine's Turns - passing, skipping,
+// reversing, rounds, a turn's phases - and its changes are the hooks
+// `onTurnEnd`, `onRound`, `onTurn` and `onPhase`. A hidden zone shows its faces only to its owner - the
 // person whose turn it is, or the last person who had one.
 
 export interface GameHost {
@@ -246,14 +248,20 @@ export function startGame(scene: SceneDoc, host: GameHost, seed = Math.floor(Mat
   if (seats.length && firstTurn() < 0) {
     host.log('error', `This scene has seats but no first turn: nobody may play. Choose whose turn comes first (World Settings › Turns).`);
   }
-  let turn = firstTurn();
-  let lastHuman = seats[turn]?.ai ? undefined : seats[turn];
+  /** The turn order: none without seats, or without a first turn (nobody may play). */
+  const order = seats.length && firstTurn() >= 0
+    ? new Turns<SeatHandle>(seats, { first: firstTurn(), phases: scene.phases }) : undefined;
+  const whoseTurn = (): SeatHandle | undefined => order?.current;
+  let lastHuman = whoseTurn()?.ai ? undefined : whoseTurn();
   let thinking = false;
   let turnToken = 0;
-  const whoseTurn = () => seats[turn];
+  /** Inside onTurnEnd: the turn is passing, and may not be passed again. */
+  let ending = false;
+  /** What the ended turn's onTurnEnd is still doing: the next turn waits for it, a computer's turn's undo step too. */
+  let turnEnds: Promise<unknown>[] = [];
   /** Whose eyes the screen is, as the scene declares: one seat's, or whoever's turn it is (through a computer's, the last person's). */
   const viewer = () => (scene.viewer !== 'turn' ? seats.find((x) => x.id === scene.viewer)
-    : whoseTurn() && !whoseTurn().ai ? whoseTurn() : lastHuman);
+    : whoseTurn() && !whoseTurn()?.ai ? whoseTurn() : lastHuman);
   /** May the person at the screen touch this zone's cards now? */
   const mayTouch = (owner: string) => {
     // Nothing is picked up while an action is still under way.
@@ -691,8 +699,42 @@ export function startGame(scene: SceneDoc, host: GameHost, seed = Math.floor(Mat
     },
     /** The seat whose turn it is; undefined without seats. */
     whoseTurn,
-    /** Passes the turn: to the next seat in order, or to the one given. */
+    /** Passes the turn: to the next seat in order, or to the one given. The same as turns.pass. */
     nextTurn: (seat?: SeatHandle) => passTurn(seat),
+    /** The turn order: who is next, the round, the phase, and every way to pass it. */
+    turns: {
+      get current() { return whoseTurn(); },
+      /** Whose turn comes next, in the direction of play. */
+      get next() { return order?.after(1); },
+      /** 1, the seats' order; -1, reversed. */
+      get direction() { return order?.direction ?? 1; },
+      /** The round, from 1: one more each time the turn comes round to the first seat. */
+      get round() { return order?.round ?? 0; },
+      /** Turns taken, this one too. */
+      get count() { return order?.count ?? 0; },
+      /** The turn's phase; undefined without phases. */
+      get phase() { return order?.phase; },
+      get phases() { return order?.phases ?? []; },
+      /** Whose turn comes `steps` turns on. */
+      after: (steps = 1) => order?.after(steps),
+      pass: (seat?: SeatHandle) => passTurn(seat),
+      /** Passes the turn past the next `count` seats - an eight, a skip card. */
+      skip: (count = 1) => passTurn({ skip: count }),
+      /** The same seat's turn again: its onTurnEnd, then its onTurn. */
+      again: () => passTurn(undefined, true),
+      /** Turns the direction of play round. */
+      reverse: () => { if (!order) return; order.reverse(); host.changed?.(); refresh(); },
+      /** On to the turn's next phase - undefined at its last, which stays. */
+      nextPhase: () => order?.nextPhase(),
+      /** To a phase by name. */
+      setPhase: (name: unknown) => {
+        if (!order || typeof name !== 'string' || !order.setPhase(name)) {
+          host.log('error', `turns.setPhase: ${JSON.stringify(name)} is not one of the turn's phases: ${order?.phases.join(', ') || 'none'} (World Settings › Turns).`);
+          return false;
+        }
+        return true;
+      },
+    },
     say: (text: unknown) => host.say(String(text)),
     /** Records an event of the script's own - record('bonus', { points: 5 }) - for statistics over record:bonus. */
     record: (name: unknown, fields: unknown = {}) => {
@@ -1010,27 +1052,73 @@ export function startGame(scene: SceneDoc, host: GameHost, seed = Math.floor(Mat
   }
 
   // #region Turns
-  function passTurn(seat?: SeatHandle): void {
-    if (!seats.length || (won || lost)) return;
-    const next = seat ? seats.indexOf(seat) : (turn + 1) % seats.length;
-    if (next < 0) { host.log('error', 'nextTurn: that is not one of the seats.'); return; }
-    turn = next;
-    if (!whoseTurn().ai) lastHuman = whoseTurn();
+  /** A turn ends: the seat's onTurnEnd, then the scene's - now, as part of whatever ended it. */
+  order?.on('end', ({ seat }) => {
+    if (dealing) return;
+    emit('turnEnd', { seat: seat.id, ai: !!seat.ai });
+    ending = true;
+    try {
+      const key = `seat:${seat.id}`;
+      const own = callObject(key, 'onTurnEnd');
+      const done = own instanceof Promise
+        ? own.then((stop) => (stop === true ? undefined : call('onTurnEnd', seat)))
+        : own === true ? undefined : call('onTurnEnd', seat);
+      if (done instanceof Promise) turnEnds.push(done);
+    } finally {
+      ending = false;
+    }
+  });
+  order?.on('phase', ({ seat, phase }) => {
+    emit('phase', { seat: seat.id, phase });
+    const own = callObject(`seat:${seat.id}`, 'onPhase', phase);
+    const after = () => { call('onPhase', phase, seat); host.changed?.(); refresh(); };
+    if (own instanceof Promise) void own.then((stop) => { if (stop !== true) after(); });
+    else if (own !== true) after();
+  });
+
+  /** Passes the turn (or gives the same seat another, `again`). False when it could not. */
+  function passTurn(to?: PassTo<SeatHandle>, again = false): boolean {
+    if (!order || (won || lost)) return false;
+    if (ending) {
+      host.log('error', 'The turn is already passing: onTurnEnd may not pass it again. Pass it once, where the turn is over.');
+      return false;
+    }
+    const change = again ? order.again() : order.pass(to);
+    if (!change) {
+      host.log('error', `nextTurn: ${to && typeof to === 'object' && 'skip' in to ? 'skip must be a whole number, 0 or more' : 'that is not one of the seats'}.`);
+      return false;
+    }
+    if (!change.to.ai) lastHuman = change.to;
     refreshVisibility();
     host.changed?.();
     refresh();
     // Passed during the deal: the turn begins when the deal is done.
-    if (!dealing) void beginTurn(++turnToken);
+    if (!dealing) void beginTurn(++turnToken, change.round);
+    return true;
   }
 
-  /** A turn starts: `onTurn(seat)`, then - for an AI seat - `aiTurn(seat)`, as one undo step. */
-  async function beginTurn(token: number): Promise<void> {
+  /**
+   * A turn starts - once the last one's onTurnEnd is done: `onRound(round)` if
+   * it begins one, `onTurn(seat)`, then - for an AI seat - `aiTurn(seat)`, as
+   * one undo step.
+   */
+  async function beginTurn(token: number, round?: number): Promise<void> {
     // After whatever passed the turn has finished.
     await Promise.resolve();
-    if (token !== turnToken || ended) return;
-    const seat = whoseTurn();
+    if (turnEnds.length) {
+      const waiting = turnEnds;
+      turnEnds = [];
+      await Promise.all(waiting);
+    }
+    if (token !== turnToken || ended || !order) return;
+    const seat = order.current;
     const key = `seat:${seat.id}`;
-    emit('turn', { seat: seat.id, ai: !!seat.ai });
+    if (round !== undefined) {
+      emit('round', { round });
+      await call('onRound', round);
+      if (token !== turnToken || ended) return;
+    }
+    emit('turn', { seat: seat.id, ai: !!seat.ai, round: order.round, count: order.count });
     if ((await callObject(key, 'onTurn')) !== true) await call('onTurn', seat);
     if (!seat.ai) return;
     // A computer seat plays by its own aiTurn - and only by that.
@@ -1046,7 +1134,13 @@ export function startGame(scene: SceneDoc, host: GameHost, seed = Math.floor(Mat
     host.changed?.();
     undoButtons();
     try {
-      await history.group(async () => { await callObject(key, 'aiTurn'); }, `${seat.id}'s turn`);
+      await history.group(async () => {
+        await callObject(key, 'aiTurn');
+        // Its turn's end - onTurnEnd, when aiTurn passed it - is part of the same undo step.
+        const waiting = turnEnds;
+        turnEnds = [];
+        await Promise.all(waiting);
+      }, `${seat.id}'s turn`);
     } finally {
       thinking = false;
       host.changed?.();
@@ -1057,11 +1151,11 @@ export function startGame(scene: SceneDoc, host: GameHost, seed = Math.floor(Mat
 
   history = createHistory<Record<string, unknown>>(table, {
     game: {
-      save: () => JSON.parse(JSON.stringify({ state, turn, lives: lives.map((l) => l.save()) })) as Record<string, unknown>,
+      save: () => JSON.parse(JSON.stringify({ state, turns: order?.save() ?? null, lives: lives.map((l) => l.save()) })) as Record<string, unknown>,
       load: (saved) => {
         for (const key of Object.keys(state)) delete state[key];
         Object.assign(state, saved['state']);
-        turn = typeof saved['turn'] === 'number' ? saved['turn'] : turn;
+        if (order && saved['turns']) order.load(saved['turns'] as TurnsSave);
         const looks = (saved['lives'] ?? []) as Record<string, unknown>[];
         lives.forEach((l, i) => { if (looks[i]) l.load(looks[i]); });
       },
@@ -1159,7 +1253,7 @@ export function startGame(scene: SceneDoc, host: GameHost, seed = Math.floor(Mat
       queueMicrotask(loud);
     }
     if (seats.length && whoseTurn()?.ai) void beginTurn(++turnToken);
-    if (whoseTurn() && !whoseTurn().ai) lastHuman = whoseTurn();
+    if (whoseTurn() && !whoseTurn()?.ai) lastHuman = whoseTurn();
     refreshVisibility();
     host.changed?.();
     return ok;
@@ -1186,8 +1280,9 @@ export function startGame(scene: SceneDoc, host: GameHost, seed = Math.floor(Mat
       random = seeded(seed);
       won = false;
       turnToken++;
-      turn = firstTurn();
-      lastHuman = seats[turn]?.ai ? undefined : seats[turn];
+      turnEnds = [];
+      order?.reset();
+      lastHuman = whoseTurn()?.ai ? undefined : whoseTurn();
       const loud = hush();
       await table.run(async () => {
         table.clear();

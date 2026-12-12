@@ -321,7 +321,7 @@ export const EditorStore = signalStore(
         for (const line of said) log('system', `Deleting "${s.name}": ${line}.`);
         patchState(store, { sceneId: store.project()!.start, selection: null, tab: 'world' });
       },
-      updateScene(patch: Partial<Pick<SceneDoc, 'name' | 'script' | 'hudLayout' | 'firstSeat' | 'viewer' | 'mirror'>>, commitNow = false): void {
+      updateScene(patch: Partial<Pick<SceneDoc, 'name' | 'script' | 'hudLayout' | 'firstSeat' | 'phases' | 'viewer' | 'mirror'>>, commitNow = false): void {
         edit((_, s) => { Object.assign(s, patch); }, { commit: commitNow });
       },
       updateBoard(patch: Partial<BoardDoc>, commitNow = false): void {

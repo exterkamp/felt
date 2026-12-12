@@ -113,10 +113,13 @@ A scene is a board with:
   them away and make them again.
 
 **Scripts.** The scene has a script - the deal, the win, and helpers
-everything shares: `setup`, `onTap`, `onPress`, `onMove`, `onTurn`, `aiTurn`,
-`isWon`, `onWin`. So can every zone (`onTap`, `onEnter`, `onLeave`), label
-(`onTap`), button (`onPress`) and seat (`onTurn`, `aiTurn` - each computer
-seat its own brain). An object's script is compiled as a function inside the
+everything shares: `setup`, `onTap`, `onPress`, `onMove`, `onTurn`,
+`onTurnEnd`, `onRound`, `onPhase`, `isWon`, `onWin`. So can every zone
+(`onTap`, `onEnter`, `onLeave`), label (`onTap`), button (`onPress`) and seat
+(`onTurn`, `onTurnEnd`, `onPhase`, `aiTurn` - each computer seat its own
+brain). An object has only the hooks its own script defines: the scene's
+function of the same name, in scope there too, is never taken for the
+object's. An object's script is compiled as a function inside the
 scene's (`project/compile.ts`): it sees the API, every named thing, the scene
 script's helpers and `state`, and `self`; its hook names do not collide with
 anyone else's. The object's hook runs first, then the scene's, unless the
@@ -255,6 +258,32 @@ made, `win(message)` or `lose(message)` ends it: `lose` is a game lost - a
 `lost` event, the record's `result`, the scene's `onLose`, the banner - and
 final (undo does not take it back). Crazy Eights now loses with it when the
 computer goes out first.
+
+**The turn order** is the engine's `Turns` (`src/table/turns.ts`), which
+any felt game can use without the studio: seats in order, a direction of
+play, rounds and a turn's declared phases, all plain data that is saved
+with each undo step. Scripts get it as `turns`:
+
+- `turns.current`, `turns.next`, `turns.after(n)`, `turns.direction`,
+  `turns.round` (from 1), `turns.count` (turns begun), `turns.phase`,
+  `turns.phases`.
+- `turns.pass(seat?)` (the same as `nextTurn`), `turns.skip(n)` (an eight,
+  a skip card), `turns.again()` (the same seat once more: its turn ends and
+  begins), `turns.reverse()`.
+- `turns.nextPhase()` (never past the last) and `turns.setPhase(name)`.
+  The phases are declared in World Settings › Turns (draw, play, discard),
+  and every turn starts at the first.
+
+Passing tells the hooks in this order. First the seat's `onTurnEnd`, then
+the scene's `onTurnEnd(seat)`, while `whoseTurn()` is still that seat. They
+run as part of what passed the turn, so a computer's end of turn is in the
+same undo step as the rest of its turn, and the next turn waits for an
+async one to finish. Then `onRound(round)`, if the turn came round to the
+first seat (by landing on it or being passed over it). Then the seat's
+`onTurn` and the scene's `onTurn(seat)`, and for a computer its `aiTurn`.
+`onPhase(phase, seat)` hears every phase after the first. Passing the turn
+again from inside `onTurnEnd` is an error. The events `turn` (with `round`
+and `count`), `turnEnd`, `round` and `phase` are recorded for statistics.
 
 ## Events and statistics
 

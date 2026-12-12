@@ -23,7 +23,10 @@ export const SCENE_HOOKS: HookDoc[] = [
   { name: 'onTap', params: 'card, zone', doc: 'A tap anywhere: after the zone\'s own onTap. card is undefined for an empty place.', stub: '' },
   { name: 'onPress', params: 'button', doc: 'A button was pressed: after the button\'s own onPress.', stub: '' },
   { name: 'onMove', params: '{ cards, from, to, by }', doc: 'Cards moved (a drag, a tap, the script): after the zones\' onLeave and onEnter.', stub: '' },
-  { name: 'onTurn', params: 'seat', doc: 'A seat\'s turn begins: after the seat\'s own onTurn.', stub: '' },
+  { name: 'onTurn', params: 'seat', doc: 'A seat\'s turn begins: after the seat\'s own onTurn (and after onRound, when a round begins with it).', stub: '' },
+  { name: 'onTurnEnd', params: 'seat', doc: 'A seat\'s turn is over - nextTurn() was called: after the seat\'s own onTurnEnd, before the next turn begins. whoseTurn() is still the seat. Part of the turn: undone with it.', stub: '' },
+  { name: 'onRound', params: 'round', doc: 'A round begins (2, 3, ...): the turn has come round to the first seat again - or been passed over it. Before that turn\'s onTurn.', stub: '' },
+  { name: 'onPhase', params: 'phase, seat', doc: 'The turn went on to another of its phases (World Settings › Turns): turns.nextPhase() or turns.setPhase(name). Not told for the first phase: each turn starts there.', stub: '' },
   { name: 'isWon', params: '', doc: 'Checked after every move. Return true when the game is won.', stub: '' },
   { name: 'onWin', params: '', doc: 'Called once the game is won. The won page (or banner) shows when it is done: await an effect - await burst(...) - to have it seen first.', stub: '' },
   { name: 'onLose', params: '', doc: 'Called once the game is lost (a script called lose()). The banner shows when it is done.', stub: '' },
@@ -61,6 +64,8 @@ export const OBJECT_HOOKS: Record<ObjectKind, HookDoc[]> = {
   ],
   seat: [
     { name: 'onTurn', params: '', doc: 'Its turn begins - before the scene\'s onTurn(seat).', stub: '' },
+    { name: 'onTurnEnd', params: '', doc: 'Its turn is over - before the scene\'s onTurnEnd(seat).', stub: '' },
+    { name: 'onPhase', params: 'phase', doc: 'Its turn went on to another phase - before the scene\'s onPhase(phase, seat).', stub: '' },
     {
       name: 'aiTurn', params: '',
       doc: 'A computer seat\'s turn: make its moves (await them), then nextTurn(). One undo step. A computer seat must have one: it is how it plays.',

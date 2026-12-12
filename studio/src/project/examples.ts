@@ -233,7 +233,7 @@ export function klondike(): ProjectDoc {
     buttons: [],
     hudLayout: 'around' as const,
     wonPage: won.id,
-    firstSeat: '',
+    firstSeat: '', phases: [],
     viewer: 'turn',
     links: [],
     // Stock on the right: the whole table, mirrored, for the right hand.
@@ -444,7 +444,7 @@ export function crazyEights(): ProjectDoc {
     hudLayout: 'around' as const,
     wonPage: '',
     // You start; the screen is always yours - the computer's hand stays hidden from you, whoever's turn it is.
-    firstSeat: 'you',
+    firstSeat: 'you', phases: [],
     viewer: 'you',
     links: [],
     mirror: { option: '', value: '' },
@@ -603,7 +603,7 @@ export function blackjack(): ProjectDoc {
     buttons: [],
     hudLayout: 'around' as const,
     wonPage: '',
-    firstSeat: '',
+    firstSeat: '', phases: [],
     viewer: 'turn',
     links: [],
     mirror: { option: '', value: '' },
@@ -895,7 +895,7 @@ export function goFish(): ProjectDoc {
     hudLayout: 'around' as const,
     wonPage: '',
     // You go first, and the screen is always yours: the computer's hand stays hidden, whoever's turn it is.
-    firstSeat: 'you',
+    firstSeat: 'you', phases: [],
     viewer: 'you',
     links: [],
     mirror: { option: '', value: '' },

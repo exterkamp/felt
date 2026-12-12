@@ -403,6 +403,12 @@ export interface SceneDoc {
   /** With seats: whose turn comes first, once the deal is done (a seat's name). */
   firstSeat: string;
   /**
+   * With seats: the steps of every turn, in order - draw, play, discard.
+   * Each turn starts at the first; turns.nextPhase() goes on. None: a turn
+   * is one step.
+   */
+  phases: string[];
+  /**
    * With seats and a hidden zone, whose eyes the screen is: one seat's, always
    * (a seat's name) - or 'turn', whoever's turn it is (through a computer's
    * turn, the last person's).
@@ -422,7 +428,8 @@ export interface SceneDoc {
   /**
    * The scene's script: helpers, state and the hooks the runtime calls -
    * `setup()`, `onTap(card, zone)`, `onMove(move)`, `isWon()`, `onWin()`,
-   * `onTurn(seat)`, `onPress(button)`.
+   * `onTurn(seat)`, `onTurnEnd(seat)`, `onRound(round)`, `onPhase(phase, seat)`,
+   * `onPress(button)`.
    */
   script: string;
 }
@@ -512,10 +519,10 @@ export const RESERVED_NAMES = new Set([
   // script API (see runtime/api.ts)
   'game', 'table', 'board', 'zones', 'state', 'shuffle', 'rank', 'isRed', 'isBlack', 'colorOf', 'sameColor',
   'move', 'flip', 'say', 'log', 'wait', 'random', 'firstAccepting', 'canMove', 'follows', 'inSequence', 'seats',
-  'whoseTurn', 'nextTurn', 'win', 'SUITS', 'RANKS', 'cards', 'zone', 'from', 'index', 'top', 'spawn', 'destroy',
+  'whoseTurn', 'nextTurn', 'turns', 'win', 'SUITS', 'RANKS', 'cards', 'zone', 'from', 'index', 'top', 'spawn', 'destroy',
   'decks', 'deckOf', 'self', 'showPage', 'hidePage', 'goto', 'pages', 'onShow', 'onHide', 'float', 'banner', 'glow',
   'burst', 'options', 'setOption', 'onOption', 'record', 'stats', 'allTime', 'onEvent', 'lose', 'onLose',
-  'setup', 'onTap', 'onMove', 'isWon', 'onWin', 'onTurn', 'aiTurn', 'onPress', 'onEnter', 'onLeave', 'onEmpty',
+  'setup', 'onTap', 'onMove', 'isWon', 'onWin', 'onTurn', 'onTurnEnd', 'onRound', 'onPhase', 'aiTurn', 'onPress', 'onEnter', 'onLeave', 'onEmpty',
   // JavaScript
   'break', 'case', 'catch', 'class', 'const', 'continue', 'debugger', 'default', 'delete', 'do', 'else', 'export',
   'extends', 'false', 'finally', 'for', 'function', 'if', 'import', 'in', 'instanceof', 'new', 'null', 'return',
@@ -664,7 +671,7 @@ function onTap(card, zone) {
 
 /** A scene with nothing in it, for making things outside one. */
 export const EMPTY_SCENE: SceneDoc = {
-  id: '', name: '', board: { width: 480, height: 720, background: '#13463a' }, zones: [], labels: [], buttons: [], hud: [], hudLayout: 'around', wonPage: '', firstSeat: '', viewer: 'turn', links: [], mirror: { option: '', value: '' }, seats: [],
+  id: '', name: '', board: { width: 480, height: 720, background: '#13463a' }, zones: [], labels: [], buttons: [], hud: [], hudLayout: 'around', wonPage: '', firstSeat: '', phases: [], viewer: 'turn', links: [], mirror: { option: '', value: '' }, seats: [],
   decks: [], script: '',
 };
 
@@ -694,7 +701,7 @@ export function newScene(name: string, board: BoardDoc): SceneDoc {
   return {
     id: newId('s'), name, board: { ...board },
     zones: [{ ...newZone(EMPTY_SCENE, 'pile', board.width / 2, board.height / 2), id: 'stock', facing: 'down' }],
-    labels: [], buttons: [], hud: [], hudLayout: 'around', wonPage: '', firstSeat: '', viewer: 'turn', links: [], mirror: { option: '', value: '' }, seats: [],
+    labels: [], buttons: [], hud: [], hudLayout: 'around', wonPage: '', firstSeat: '', phases: [], viewer: 'turn', links: [], mirror: { option: '', value: '' }, seats: [],
     decks: [{ ...newDeck(), startsIn: 'stock' }],
     script: STARTER_SCRIPT,
   };
@@ -839,6 +846,7 @@ function readScene(raw: Record<string, unknown>): SceneDoc {
     hud: list(raw['hud']).map(readWidget),
     wonPage: str(raw['wonPage'], ''),
     firstSeat: str(raw['firstSeat'], ''),
+    phases: Array.isArray(raw['phases']) ? (raw['phases'] as unknown[]).filter((x): x is string => typeof x === 'string') : [],
     viewer: str(raw['viewer'], 'turn'),
     links: readLinks(raw['links']),
     mirror: (() => {
@@ -972,6 +980,9 @@ export function projectProblems(project: ProjectDoc): string[] {
     const seats = new Set(scene.seats.map((x) => x.id));
     if (scene.firstSeat && !seats.has(scene.firstSeat)) out.push(`${where}: its first turn is not one of its seats.`);
     if (scene.viewer !== 'turn' && !seats.has(scene.viewer)) out.push(`${where}: the screen shows a seat that is not there.`);
+    if (scene.phases.length && !scene.seats.length) out.push(`${where}: it has turn phases but no seats to take turns.`);
+    if (scene.phases.some((x) => !x.trim())) out.push(`${where}: a turn phase has no name.`);
+    if (new Set(scene.phases).size !== scene.phases.length) out.push(`${where}: two turn phases have one name.`);
     for (const z of scene.zones) {
       if (z.owner && !seats.has(z.owner)) out.push(`${where}: the zone "${z.id}" is owned by a seat that is not there.`);
       if (z.hidden && !z.owner) out.push(`${where}: the zone "${z.id}" is hidden from all but its owner, and has none.`);
