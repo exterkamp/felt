@@ -10,6 +10,7 @@ import { boardIn } from '../shared/felt-board';
 import { recordsFor } from '../shared/records';
 import { PlaySession } from '../shared/play-session';
 import { EditorStore, type Selection } from './editor.store';
+import { ReachService } from './reach.service';
 
 // The scene, on a real felt board: in edit mode, its layout with a few
 // sample cards in every zone, and a handle over each zone and label to
@@ -31,6 +32,18 @@ interface Handle {
 
 const SNAPS = [0, 5, 10, 20];
 
+/** One arrow of the edit-mode route map, in board units. */
+interface RouteLine {
+  key: string;
+  path: string;
+  /** Where its label sits. */
+  lx: number; ly: number;
+  label: string;
+  /** Everything about it, for the tooltip. */
+  title: string;
+  unknown: boolean;
+}
+
 @Component({
   selector: 'app-scene-viewport',
   imports: [MatTooltip],
@@ -43,6 +56,7 @@ export class SceneViewport {
   private readonly stage = viewChild.required<ElementRef<HTMLElement>>('stage');
   private readonly wrap = viewChild.required<ElementRef<HTMLElement>>('wrap');
   protected readonly snaps = SNAPS;
+  protected readonly reach = inject(ReachService);
 
   private board: Board | undefined;
   private disposePreview: (() => void) | undefined;
@@ -91,6 +105,55 @@ export class SceneViewport {
       });
     }
     return out;
+  });
+
+  /**
+   * The route map, in edit mode: an arrow from each zone to each one the rules let its cards go to (possible: solid;
+   * can't say: dashed) - all of them, or with a zone selected, only its own, both ways.
+   */
+  protected readonly routeLines = computed<RouteLine[]>(() => {
+    const result = this.reach.result();
+    const s = this.store.scene();
+    if (!this.reach.show() || !result || !s) return [];
+    const sel = this.store.selection();
+    const focus = sel?.kind === 'zone' ? sel.id : null;
+    // In screen pixels, over the board as it is shown: lines and words keep their size however small the board is drawn.
+    const k = this.overlay().scale;
+    const cardH = CARD_HEIGHT * k;
+    const centre = (id: string, i?: number) => {
+      const z = s.zones.find((d) => d.id === id)!;
+      const at = Array.from({ length: z.repeat }, (_, n) => instanceAt(z, n)).map((p) => ({ x: p.x * k, y: p.y * k }));
+      if (i !== undefined) return at[Math.min(i, at.length - 1)];
+      return { x: at.reduce((n, p) => n + p.x, 0) / at.length, y: at.reduce((n, p) => n + p.y, 0) / at.length };
+    };
+    const shown = result.routes.filter((r) => r.verdict !== 'never' && (!focus || r.from === focus || r.to === focus));
+    return shown.map((r) => {
+      const label = `${r.verdict === 'unknown' ? "can't say" : r.summary.split(' · ')[0].replace(/ \(\d+ of \d+\)$/, '')}${r.verdict === 'possible' && !r.exact ? ' ?' : ''}`;
+      const doubts = r.reasons.filter((x) => !x.note).map((x) => `• ${x.text}${x.line ? ` (line ${x.line})` : ''}`);
+      const title = [`${r.from} → ${r.to}: ${r.verdict === 'unknown' ? "can't say" : r.summary}`, ...doubts].join('\n');
+      if (r.from === r.to) {
+        // Pile to pile of one repeated zone: a hop over the top, from the first to the second.
+        const a = centre(r.from, 0);
+        const b = centre(r.from, 1);
+        const top = Math.min(a.y, b.y) - cardH / 2;
+        const path = `M ${a.x} ${top} Q ${(a.x + b.x) / 2} ${top - 46} ${b.x} ${top - 4}`;
+        return { key: `${r.from}>${r.to}`, path, lx: (a.x + b.x) / 2, ly: top - 30, label, title, unknown: r.verdict === 'unknown' };
+      }
+      const a = centre(r.from);
+      const b = centre(r.to);
+      const len = Math.hypot(b.x - a.x, b.y - a.y) || 1;
+      const dx = (b.x - a.x) / len;
+      const dy = (b.y - a.y) / len;
+      // Beside the arrow back, not on it; and stopping short of the zone, where the head shows.
+      const ox = -dy * 6;
+      const oy = dx * 6;
+      const sx = a.x + dx * 14 + ox;
+      const sy = a.y + dy * 14 + oy;
+      const ex = b.x - dx * Math.max(14, cardH * 0.35) + ox;
+      const ey = b.y - dy * Math.max(14, cardH * 0.35) + oy;
+      return { key: `${r.from}>${r.to}`, path: `M ${sx} ${sy} L ${ex} ${ey}`, lx: (sx + ex) / 2 + ox * 1.8, ly: (sy + ey) / 2 + oy * 1.8,
+        label, title, unknown: r.verdict === 'unknown' };
+    });
   });
 
   protected readonly sceneSize = computed(() => {

@@ -149,6 +149,27 @@ check(await until(`__editor.store.selection()?.id === 'column' && !!document.que
 check((await evaluate(`document.querySelector('#rule-accepts').value`)).includes('rank(cards[0]) === 13'), 'the inspector shows the column\'s accepts rule');
 await shot('03-inspect-column');
 
+// Where cards can go, worked out from the rules while the game is made: Routes on, the column selected, its arrows
+// (to a foundation, to another column, and in from the waste and the foundations); Details says the waste and the
+// stock never take a column's cards, and why. A rule changed changes the answer a moment later.
+{
+  const reachLines = `[...document.querySelectorAll('.routes .route text')].map((t) => t.textContent)`;
+  const reachOut = `[...document.querySelectorAll('ul.reach[aria-label="From here"] li')].map((li) => li.querySelector('.verdict').textContent.trim() + ' ' + li.querySelector('.to').textContent.trim()).join(', ')`;
+  await clickText('Routes', '.overlay-bar button');
+  check(await until(`${reachLines}.length === 4`, 4000), `edit mode, Routes on, the column selected: its four routes drawn (${(await evaluate(reachLines)).join(' | ')})`);
+  check(await until(`${reachOut} === 'possible → foundation, possible → column, never → stock, never → waste'`, 3000),
+    `Details, where a column's cards can go: ${await evaluate(reachOut)}`);
+  check(/turns down every card/.test(await evaluate(`document.querySelector('ul.reach').innerText`)), 'and why the waste never: its rule turns down every card');
+  await evaluate(`__editor.store.updateZone('waste', { accepts: 'cards[0].rank === "K"' }, true)`);
+  check(await until(`${reachOut}.includes('possible → waste')`, 3000) && await evaluate(`[...document.querySelectorAll('ul.reach li')].some((li) => li.innerText.includes('→ waste') && li.innerText.includes('any K'))`),
+    'the waste told to take kings: a moment later, possible → waste, any K');
+  await evaluate(`__editor.store.updateZone('waste', { accepts: 'false' }, true)`);
+  check(await until(`${reachOut}.includes('never → waste')`, 3000), 'put back: never again');
+  await shot('03b-reach-column');
+  await clickText('Routes', '.overlay-bar button');
+  check(await until(`${reachLines}.length === 0`, 2000), 'Routes off: the arrows are gone');
+}
+
 // Drag the stock somewhere else, then undo it.
 const stockAt = await evaluate(`(() => { const z = __editor.store.scene().zones[0]; return { x: z.x, y: z.y }; })()`);
 const stockHandle = await evaluate(`(() => { const r = [...document.querySelectorAll('.handle')].find((h) => h.textContent.trim().split(' ')[0] === 'stock').getBoundingClientRect();

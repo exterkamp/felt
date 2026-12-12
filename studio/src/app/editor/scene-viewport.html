@@ -12,6 +12,23 @@
         @if (h.tag) { <span class="tag">{{ h.tag }}</span> }
       </div>
     }
+    @if (routeLines().length) {
+      <svg class="routes" aria-hidden="true">
+        <defs>
+          <marker id="route-head" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto">
+            <path d="M0,0 L10,5 L0,10 z" fill="#7fd8ff" /></marker>
+          <marker id="route-head-unknown" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto">
+            <path d="M0,0 L10,5 L0,10 z" fill="#ffb347" /></marker>
+        </defs>
+        @for (r of routeLines(); track r.key) {
+          <g class="route" [class.unknown]="r.unknown">
+            <title>{{ r.title }}</title>
+            <path [attr.d]="r.path" [attr.marker-end]="r.unknown ? 'url(#route-head-unknown)' : 'url(#route-head)'" />
+            <text [attr.x]="r.lx" [attr.y]="r.ly">{{ r.label }}</text>
+          </g>
+        }
+      </svg>
+    }
     @if (guides().x) { <div class="guide v" [style.left.px]="overlay().width / 2"></div> }
     @if (guides().y) { <div class="guide h" [style.top.px]="overlay().height / 2"></div> }
   </div>
@@ -42,6 +59,9 @@
         </span>
       }
       <span class="spacer"></span>
+      <button class="ue-btn" type="button" [class.on]="reach.show()" [attr.aria-pressed]="reach.show()" (click)="reach.show.set(!reach.show())"
+        matTooltip="Where cards can go, by the rules: an arrow from each zone to every zone its cards could ever reach (dashed: can't say). Select a zone for only its own; Details lists why."
+        matTooltipShowDelay="400"><span class="material-symbols-outlined" aria-hidden="true">route</span>Routes</button>
       <label class="chip" matTooltip="Snap to a grid when dragging and nudging" matTooltipShowDelay="400">
         <span class="material-symbols-outlined" aria-hidden="true">grid_4x4</span>
         <select class="snap" aria-label="Snap" (change)="setSnap($any($event.target).value)">

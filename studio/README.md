@@ -356,7 +356,34 @@ disabled when there is nothing to undo or redo.
 
 ## Seeing where cards can go
 
-While playing in the editor, **Routes** (in the game's bar) draws an arrow
+**While making the game** - no game played - **Routes** (over the viewport)
+draws an arrow from each zone to every zone its cards could ever reach by
+the rules, and Details, for the selected zone, lists every zone with
+*possible* (which cards, and when: "any card · when state.choosing is not
+set"), *never* (and why: "stock has no drop rule") or *can't say* (and the
+line of code that makes it so). It is worked out a moment after every
+change (`runtime/reach.ts`):
+
+- **Reading the code** (acorn): every script, for each value a `state` key
+  is ever given (`state.suit = card.suit`: one of the suits), and the two
+  rules of each pair - the source's canTake, the target's accepts - with
+  every helper of the script they call, for what they read: which state
+  keys and how (only as true or false, or compared with a rank or a suit,
+  needs no more), the phase, `index`, and anything no list covers
+  (`random()`, `Math.random`, `Date`).
+- **Asking the rules**: the scene's real compiled rules, called on zones
+  made up for every combination - each card of the decks, each top card or
+  none, each person's turn, each phase, each listed state. The made-up
+  zones and API note anything else a rule touches (a card under the top,
+  how many cards a zone holds, a statistic), and that makes *never* into
+  *can't say*. A column's runs are asked as its own canTake builds them, up
+  to three cards.
+
+Possible means some combination the rules let through, each value of which
+the scripts can give - not proven to happen together. Never is exact unless
+a reason says otherwise.
+
+**While playing** in the editor, **Routes** (in the game's bar) draws an arrow
 from each zone to every zone the rules let its cards go to right now, with
 the cards that can make each move on the arrow (`Q♠ 3♠`, or a count). It
 asks the same rules a drag does - the zone's drag mode, its `canTake` and

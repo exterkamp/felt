@@ -9,6 +9,8 @@ import { PageDetails } from './page-details';
 import { WidgetDetails } from './widget-details';
 import { ObjectScript } from './object-script';
 import { EditorStore } from './editor.store';
+import { ReachService } from './reach.service';
+import type { ReachRoute } from '../../runtime/reach';
 
 // Details: the selected zone or label, by category, as Unreal's Details
 // panel lays out an actor. A property inspector: every keystroke applies at
@@ -32,6 +34,16 @@ type ZoneNumber = 'x' | 'y' | 'repeat' | 'gapX' | 'gapY' | 'step' | 'maxSpread' 
     .rule-head { display: flex; align-items: center; gap: 6px; }
     .rule-head .sig { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
     .preset { width: auto; max-width: 9rem; flex: none; }
+    .reach { display: grid; gap: 2px; margin: 0; padding: 0; list-style: none; }
+    .reach li { display: grid; grid-template-columns: auto 1fr; gap: 1px 6px; align-items: baseline; padding: 3px 6px; border-block-end: 1px solid #1e1e1e; }
+    .reach .to { font: 600 11px var(--ue-mono); color: var(--ue-text); }
+    .reach .what { color: var(--ue-text-2); font-size: 11px; margin-inline-start: 5px; }
+    .reach .why { grid-column: 1 / -1; margin: 0; padding-inline-start: 10px; color: var(--ue-text-3); font-size: 10.5px; }
+    .reach .why.doubt { color: #ffb347; }
+    .verdict { font: 700 9.5px var(--ue-mono); letter-spacing: 0.04em; padding: 1px 4px; border-radius: 2px; text-transform: uppercase; }
+    .verdict.possible { background: #12384a; color: #7fd8ff; }
+    .verdict.never { background: #2a2a2a; color: #9a9a9a; }
+    .verdict.unknown { background: #45300f; color: #ffb347; }
     .zone-link {
       display: flex; align-items: center; gap: 5px; font: inherit; color: var(--ue-text); text-align: start; cursor: pointer;
       background: none; border: 0; border-block-end: 1px solid #1e1e1e; padding: 3px 6px 3px 16px;
@@ -42,6 +54,27 @@ type ZoneNumber = 'x' | 'y' | 'repeat' | 'gapX' | 'gapY' | 'step' | 'maxSpread' 
 })
 export class DetailsPanel {
   protected readonly store = inject(EditorStore);
+  protected readonly reach = inject(ReachService);
+  /** Where the selected zone's cards can go, and what can come to it - by its rules, worked out as it is made. */
+  protected readonly reachHere = computed(() => {
+    const z = this.store.zone();
+    const result = this.reach.result();
+    if (!z || !result) return null;
+    const order = { possible: 0, unknown: 1, never: 2 } as const;
+    const sort = (list: ReachRoute[]) => [...list].sort((a, b) => order[a.verdict] - order[b.verdict]);
+    return {
+      sealed: result.sealed[z.id] ?? null,
+      out: result.sealed[z.id] ? [] : sort(result.routes.filter((r) => r.from === z.id)),
+      in: sort(result.routes.filter((r) => r.to === z.id && r.from !== z.id && r.verdict !== 'never')),
+    };
+  });
+  protected verdictWord(r: ReachRoute): string {
+    return r.verdict === 'unknown' ? "can't say" : r.verdict === 'possible' && !r.exact ? 'possible ?' : r.verdict;
+  }
+  protected reasonText(r: ReachRoute['reasons'][number]): string {
+    const at = r.line ? ` - ${r.part === 'script' || !r.zone ? 'script' : `${r.zone} · ${r.part}`}, line ${r.line}` : '';
+    return `${r.text}${at}`;
+  }
   protected readonly acceptsPresets = ACCEPTS_PRESETS;
   protected readonly canTakePresets = CANTAKE_PRESETS;
   /** The deck the selected zone starts the game holding, if any. */

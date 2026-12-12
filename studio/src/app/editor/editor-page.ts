@@ -8,6 +8,7 @@ import { BOARD_PRESETS } from '../../project/project';
 import { downloadProject } from '../../project/store';
 import { dialogs } from '../shared/dialogs';
 import { DetailsPanel } from './details-panel';
+import { ReachService } from './reach.service';
 import { EditorStore, type Tab } from './editor.store';
 import { BuildPanel } from './build-panel';
 import { DevicesPanel } from './devices-panel';
@@ -53,7 +54,7 @@ function readLayout(): Layout {
     MatMenu, MatMenuItem, MatMenuTrigger, MatTooltip, MatDivider, RouterLink, SceneViewport, OutlinerPanel, DetailsPanel,
     WorldPanel, ReferencePanel, ScriptPanel, OutputLog, FlowPanel, BuildPanel, DevicesPanel, UiDesignPanel, ParticlesPanel, StatsPanel,
   ],
-  providers: [EditorStore],
+  providers: [EditorStore, ReachService],
   templateUrl: './editor-page.html',
   styleUrl: './editor-page.scss',
   host: { '(window:keydown)': 'onKey($event)' },
