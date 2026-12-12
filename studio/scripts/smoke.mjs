@@ -806,6 +806,31 @@ const shown = await evaluate(`(() => { const g = ${eg}; const theirs = [...g.zon
 check(shown.theirs === 0 && shown.theirsUp === 14 && shown.mine === 7, `the computers' hands show you their backs; yours shows faces (${JSON.stringify(shown)})`);
 await shot('12-eights-deal');
 
+// Where a card may go is the rules' say, and seen: held, only the zones that would take it are lit - never a
+// computer's hand, never the stock - and let go on a computer's hand, it comes back to yours.
+const heldCard = await evaluate(`(() => { const g = ${eg}; const c = g.zones.mine.cards.find((s) => g.zones.discard.accepts([s.card], g.zones.mine)) ?? g.zones.mine.cards[0];
+  return { x: c.x, y: c.y - 20, id: c.card.id, playable: g.zones.discard.accepts([c.card], g.zones.mine) }; })()`);
+{
+  const a = await onPage(heldCard.x, heldCard.y);
+  await mouse('mouseMoved', a.x, a.y);
+  await mouse('mousePressed', a.x, a.y);
+  for (let i = 1; i <= 8; i++) { await send('Input.dispatchMouseEvent', { type: 'mouseMoved', x: a.x, y: a.y - i * 10, button: 'left', buttons: 1 }); await sleep(16); }
+  await sleep(200);
+  const lit = await evaluate(`${eg}.table.board.services.get('highlights').list('table-drag-targets').map((h) => h.target.id).sort().join(',')`);
+  check(lit === (heldCard.playable ? 'discard' : ''), `holding ${heldCard.id}, only where it may go is lit: ${lit || 'nowhere'} (it ${heldCard.playable ? 'can' : 'cannot'} go on the discard)`);
+  for (let i = 7; i >= 0; i--) { await send('Input.dispatchMouseEvent', { type: 'mouseMoved', x: a.x, y: a.y - i * 10, button: 'left', buttons: 1 }); await sleep(16); }
+  await mouse('mouseReleased', a.x, a.y);
+  check(await until(`${eg}.table.board.services.get('highlights').list('table-drag-targets').length === 0 && ${eg}.zones.mine.size === 7 && !${eg}.table.moving.size`, 3000),
+    'let go where it was: back in your hand, and nothing lit');
+}
+for (const [hand, at] of [['westHand', { x: 60, y: 330 }], ['eastHand', { x: 420, y: 330 }], ['stock', { x: 180, y: 330 }]]) {
+  const c = await evaluate(`(() => { const s = ${eg}.zones.mine.cards[2]; return { x: s.x, y: s.y - 20, id: s.card.id }; })()`);
+  const sizes = await evaluate(`({ there: ${eg}.zones.${hand}.size })`);
+  await dragBoard({ x: c.x, y: c.y }, at);
+  check(await until(`${eg}.zones.mine.cards.some((s) => s.card.id === ${JSON.stringify(c.id)}) && ${eg}.zones.${hand}.size === ${sizes.there} && !${eg}.table.moving.size && !${eg}.table.busy`, 4000)
+    && await evaluate(`${eg}.turn?.id === 'you'`), `a card dropped on ${hand === 'stock' ? 'the stock' : `${hand === 'westHand' ? "West" : "East"}'s hand`} is refused: back in yours, still your turn`);
+}
+
 // Your turn: a card you can play onto the discard, or Draw. The computer's
 // whole turn can be over between two looks, so it is counted by its undo
 // step (labelled "west's turn", "east's turn"), not caught in the act.

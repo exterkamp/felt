@@ -12,7 +12,12 @@ import { type ParticleDoc, particleProblems, readParticle } from './particles.js
 import { type StatDoc, readStat, statProblems } from './stats.js';
 
 /** Bumped when a saved project needs migrating to be read. */
-export const PROJECT_FORMAT = 1;
+/**
+ * The project file's format. 2: a zone's empty accepts rule takes nothing a
+ * player drops (it took anything in 1, which a format-1 file still means:
+ * read, its empty rules are written as `true`).
+ */
+export const PROJECT_FORMAT = 2;
 
 export type FanDirection = 'none' | 'up' | 'down' | 'left' | 'right';
 export type DragMode = 'top' | 'run' | 'any' | 'none';
@@ -59,8 +64,10 @@ export interface ZoneDoc {
   label: string;
   /**
    * The rules, as script: the body of a function, or a single expression.
-   * Empty means "anything". They are asked when a *player* drops or picks
-   * up cards; the script's own `move()` is not checked (`canMove()` asks).
+   * They are asked when a *player* drops or picks up cards; the script's own
+   * `move()` is not checked (`canMove()` asks). An empty accepts takes
+   * nothing a player lets go on it - `true` for anything; an empty canTake
+   * lets anything (its `drag` allows) be picked up.
    *
    *   accepts(cards, zone, from, index, top) - may these cards land here?
    *   canTake(cards, zone, index)            - may these be picked up?
@@ -879,6 +886,8 @@ export function readProject(raw: unknown): ProjectDoc {
   if (o['format'] > PROJECT_FORMAT) throw new Error('This project was made by a newer felt studio.');
   const scenes = (o['scenes'] as unknown[]).map((s) => readScene(s as Record<string, unknown>));
   if (!scenes.length) throw new Error('The project has no scenes.');
+  // Format 1's empty accepts took anything a player dropped; written out, it means the same here.
+  if (o['format'] < 2) for (const sc of scenes) for (const z of sc.zones) if (!z.accepts.trim()) z.accepts = 'true';
   const start = str(o['start'], '');
   const pages: PageDoc[] = list(o['pages']).map((p) => ({
     id: str(p['id'], newId('g')), name: str(p['name'], 'page'), backdrop: oneOf(p['backdrop'], ['dim', 'solid', 'clear'] as const, 'dim'),

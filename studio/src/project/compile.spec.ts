@@ -156,6 +156,13 @@ describe('the scene model', () => {
     expect(read.seats).toEqual([]);
     expect(read.buttons).toEqual([]);
   });
+  it('reads a format-1 file\'s empty accepts as it meant it - anything - and keeps a current file\'s empty rule empty: nothing', () => {
+    const raw = JSON.parse(JSON.stringify(crazyEights()));
+    const old = readProject({ ...raw, format: 1 }).scenes[0];
+    expect(old.zones.find((z) => z.id === 'westHand')!.accepts).toBe('true');
+    expect(old.zones.find((z) => z.id === 'discard')!.accepts).toBe('cards.length === 1 && playable(cards[0])');
+    expect(readProject(raw).scenes[0].zones.find((z) => z.id === 'westHand')!.accepts).toBe('');
+  });
   it('gives zones, named labels, buttons and seats one namespace', () => {
     const scene = crazyEights().scenes[0];
     expect(nameProblem('you', scene)).toMatch(/seat/);

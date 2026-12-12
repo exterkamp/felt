@@ -278,6 +278,7 @@ export function startGame(scene: SceneDoc, host: GameHost, seed = Math.floor(Mat
   // Rules are looked up late: the script defines them after the zones exist.
   let defined: Record<string, { accepts?: RuleFn; canTake?: RuleFn }> = {};
   const zones = buildZones(table, scene, (doc, index) => ({
+    // No rule, no drop: a zone takes what a player lets go on it only when its rule says it may.
     accepts: doc.accepts.trim() ? (cards, zone, from) => {
       try {
         return !!defined[doc.id]?.accepts?.(cards, zone, from, index, zone.topCard);
@@ -285,7 +286,7 @@ export function startGame(scene: SceneDoc, host: GameHost, seed = Math.floor(Mat
         report(`${doc.id} · accepts`, error);
         return false;
       }
-    } : undefined,
+    } : () => false,
     canTake: doc.canTake.trim() || seats.length ? (cards, zone) => {
       if (!mayTouch(doc.owner)) return false;
       if (!doc.canTake.trim()) return true;
@@ -1234,7 +1235,8 @@ export function startGame(scene: SceneDoc, host: GameHost, seed = Math.floor(Mat
     emit('refuse', { count: cards.length, from: from?.id ?? '', to: to?.id ?? '' });
   });
   // A card flicked at the one place that takes it flies there; flicked at none, it comes back (no card lies loose).
-  table.draggable({ flick: { loose: false } });
+  // While cards are held, every zone that would take them is lit: where they may go is seen before they go.
+  table.draggable({ flick: { loose: false }, targets: 'target' });
 
   /** After undo or redo: an AI's turn is never stopped in, so keep going till a person's. */
   async function travel(kind: 'undo' | 'redo', step: () => Promise<boolean>, more: () => boolean): Promise<boolean> {

@@ -157,7 +157,7 @@
             @for (p of acceptsPresets; track p.title; let i = $index) { <option [value]="i">{{ p.title }}</option> }
           </select>
         </div>
-        <textarea id="rule-accepts" class="code" appCodeKeys rows="4" [value]="z.accepts" placeholder="Empty: anything may land here"
+        <textarea id="rule-accepts" class="code" appCodeKeys rows="4" [value]="z.accepts" placeholder="Empty: nothing a player drops lands here (true: anything)"
           (input)="zoneText(z, 'accepts', $event)" (change)="store.commit()"></textarea>
         @for (p of ruleProblems().accepts; track p) { <p class="error" role="alert">{{ p }}</p> }
       </div>

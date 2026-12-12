@@ -13,6 +13,7 @@ import type { Dispose } from '../runtime/disposables.js';
 import { animatorOf } from '../scene/animator.js';
 import type { Board, BoardPointer } from '../scene/board.js';
 import type { Node } from '../scene/node.js';
+import { type HighlightStyle, highlights } from './highlight.js';
 
 // The table: piles that own their cards.
 //
@@ -189,7 +190,16 @@ export interface DragOptions {
   decide?: (move: { cards: readonly CardSprite[]; from: Zone | undefined; to: Zone }) => boolean | 'hold' | void;
   /** How long the settle into place takes, in ms. Default 170. */
   settle?: number;
+  /**
+   * While cards are held, every zone that would take them lit in this
+   * highlight style ('target' is the built-in one) - so a player sees where
+   * they may go before letting go. Default off.
+   */
+  targets?: HighlightStyle | false;
 }
+
+/** The highlight group a drag's lit targets are in. */
+const DRAG_TARGETS = 'table-drag-targets';
 
 /**
  * How a table flicks a card let go: a flick's options, and its own - `loose`, `reach`, and the aim:
@@ -747,6 +757,12 @@ export class Table {
         offsets: cards.map((c) => ({ x: c.x - card.x, y: c.y - card.y })),
       };
       cards.forEach((c, i) => { this.held.add(c); c.depth = HELD_DEPTH + i; c.angle = 0; });
+      if (options.targets) {
+        const data = cards.map((c) => c.card);
+        for (const zone of this.zones) {
+          if (zone !== from && zone.accepts(data, from)) highlights(board).zone(zone, options.targets, { group: DRAG_TARGETS });
+        }
+      }
       this.emit('take', { cards, from });
     };
 
@@ -777,6 +793,7 @@ export class Table {
       drag = undefined;
       if (!d) return;
       if (outline) outline.visible = false;
+      if (options.targets) highlights(board).clear(DRAG_TARGETS);
       for (const c of d.cards) this.held.delete(c);
       const to = targetFor(d);
       const velocity = pointer.velocity ?? { x: 0, y: 0 };
@@ -837,6 +854,7 @@ export class Table {
       board.off('drag', move as never);
       board.off('dragend', end as never);
       outline?.destroy();
+      if (options.targets) highlights(board).clear(DRAG_TARGETS);
       for (const card of this.sprites.values()) card.draggable = false;
       if (this.dragOff === off) this.dragOff = undefined;
     };

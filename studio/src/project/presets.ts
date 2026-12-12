@@ -5,8 +5,8 @@
 export interface RulePreset { title: string; code: string }
 
 export const ACCEPTS_PRESETS: RulePreset[] = [
-  { title: 'Anything', code: '' },
-  { title: 'Nothing (the script fills it)', code: 'false' },
+  { title: 'Nothing (the script fills it)', code: '' },
+  { title: 'Anything', code: 'true' },
   { title: 'Only when empty', code: '!top' },
   { title: 'One card at a time', code: 'cards.length === 1' },
   {
