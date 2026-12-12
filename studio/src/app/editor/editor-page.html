@@ -46,6 +46,7 @@
     <button mat-menu-item type="button" (click)="store.setDoc('ui')">UI Design</button>
     <button mat-menu-item type="button" (click)="store.setDoc('particles')">Particles</button>
     <button mat-menu-item type="button" (click)="store.setDoc('stats')">Statistics</button>
+    <button mat-menu-item type="button" (click)="store.setDoc('tutorials')">Tutorials</button>
     <button mat-menu-item type="button" (click)="showTab('world')">World Settings</button>
   </mat-menu>
 
@@ -118,6 +119,8 @@
           <span class="material-symbols-outlined" aria-hidden="true">query_stats</span>Statistics</button>
         <button class="tab" type="button" role="tab" [class.active]="active === 'flow'" [attr.aria-selected]="active === 'flow'" (click)="store.setDoc('flow')">
           <span class="material-symbols-outlined" aria-hidden="true">account_tree</span>Flow</button>
+        <button class="tab" type="button" role="tab" [class.active]="active === 'tutorials'" [attr.aria-selected]="active === 'tutorials'" (click)="store.setDoc('tutorials')">
+          <span class="material-symbols-outlined" aria-hidden="true">school</span>Tutorials</button>
         <button class="tab" type="button" role="tab" [class.active]="active === 'script'" [attr.aria-selected]="active === 'script'" (click)="store.setDoc('script')">
           <span class="material-symbols-outlined" aria-hidden="true">code</span>Scene Script
           @if (problemParts().has('script')) { <span class="dot" title="This script has problems"></span> }
@@ -144,6 +147,7 @@
         @else if (active === 'ui') { <app-ui-design-panel class="fill" /> }
         @else if (active === 'particles') { <app-particles-panel class="fill" /> }
         @else if (active === 'stats') { <app-stats-panel class="fill" /> }
+        @else if (active === 'tutorials') { <app-tutorial-panel class="fill" (play)="playTutorial($event)" (capture)="captureTable($event)" /> }
         @else if (active !== 'viewport') { <app-script-panel class="fill" [target]="active" /> }
       </div>
       @if (store.logOpen()) {

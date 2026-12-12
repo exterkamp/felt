@@ -60,6 +60,7 @@ function actionNote(action: string, project: ProjectDoc): string {
   if (action === 'redo') return 'redo';
   if (action.startsWith('show:')) return `→ ${project.pages.find((p) => p.id === action.slice(5))?.name ?? '?'}`;
   if (action.startsWith('scene:')) return `▶ ${project.scenes.find((s) => s.id === action.slice(6))?.name ?? '?'}`;
+  if (action.startsWith('tutorial:')) return `Tutorial: ${project.scenes.flatMap((s) => s.tutorials).find((t) => t.id === action.slice(9))?.title ?? "?"}`;
   return action;
 }
 
@@ -103,6 +104,11 @@ export function flowGraph(project: ProjectDoc): FlowGraph {
       const port = `widget:${w.id}`;
       if (w.action.startsWith('show:') || w.action.startsWith('scene:')) {
         edges.push({ id: `e:${port}`, from, port, to: w.action.slice(w.action.indexOf(':') + 1), kind: 'action', label: w.text });
+      }
+      // A tutorial is played in its scene: the button leads there.
+      if (w.action.startsWith('tutorial:')) {
+        const scene = project.scenes.find((s) => s.tutorials.some((t) => t.id === w.action.slice(9)));
+        if (scene) edges.push({ id: `e:${port}`, from, port, to: scene.id, kind: 'action', label: w.text });
       }
     }
   };

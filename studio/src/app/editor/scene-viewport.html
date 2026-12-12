@@ -36,6 +36,11 @@
   @if (session(); as s) {
     <div class="overlay-bar top" role="toolbar" aria-label="Game">
       <span class="pie">PLAYING</span>
+      @if (s.tutorial(); as tu) {
+        <span class="chip tutorial-chip"><span class="material-symbols-outlined" aria-hidden="true">school</span>{{ tu.title }}{{ tu.step >= 0 ? ' · step ' + (tu.step + 1) + ' of ' + tu.of : '' }}</span>
+        <button class="ue-btn" type="button" (click)="s.startTutorial(tu.id)" matTooltip="Start the tutorial again, from its deal" matTooltipShowDelay="400">
+          <span class="material-symbols-outlined" aria-hidden="true">replay</span>Restart</button>
+      }
       @if (s.turn(); as t) {
         <span class="turn" [style.--seat]="t.color">{{ t.thinking ? t.title + ' is thinking…' : t.title === 'You' ? 'Your turn' : t.title + '’s turn' }}</span>
       }

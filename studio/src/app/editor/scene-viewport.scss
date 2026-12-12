@@ -85,3 +85,6 @@
 
 .page-chip { color: #ffd28a; border-color: #6b4b1a !important; gap: 4px; }
 .page-chip .ue-btn { height: 18px; }
+
+// The tutorial running, and its step: one line, however narrow the bar.
+.tutorial-chip { white-space: nowrap; flex: none; }

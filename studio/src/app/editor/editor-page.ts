@@ -15,6 +15,7 @@ import { DevicesPanel } from './devices-panel';
 import { UiDesignPanel } from './ui-design-panel';
 import { ParticlesPanel } from './particles-panel';
 import { StatsPanel } from './stats-panel';
+import { TutorialPanel } from './tutorial-panel';
 import { FlowPanel } from './flow-panel';
 import { OutlinerPanel } from './outliner-panel';
 import { OutputLog } from './output-log';
@@ -52,7 +53,7 @@ function readLayout(): Layout {
   selector: 'app-editor-page',
   imports: [
     MatMenu, MatMenuItem, MatMenuTrigger, MatTooltip, MatDivider, RouterLink, SceneViewport, OutlinerPanel, DetailsPanel,
-    WorldPanel, ReferencePanel, ScriptPanel, OutputLog, FlowPanel, BuildPanel, DevicesPanel, UiDesignPanel, ParticlesPanel, StatsPanel,
+    WorldPanel, ReferencePanel, ScriptPanel, OutputLog, FlowPanel, BuildPanel, DevicesPanel, UiDesignPanel, ParticlesPanel, StatsPanel, TutorialPanel,
   ],
   providers: [EditorStore, ReachService],
   templateUrl: './editor-page.html',
@@ -169,6 +170,20 @@ export class EditorPage implements OnInit {
   protected togglePlay(): void {
     this.store.setDoc('viewport');
     this.viewport()?.togglePlay();
+  }
+
+  /** Plays one of the scene's tutorials, from its deal, in the viewport. */
+  protected playTutorial(id: string): void {
+    this.store.setDoc('viewport');
+    this.viewport()?.playTutorial(id);
+  }
+
+  /** The game in play's table becomes a tutorial's deal: every zone's cards, as they lie. */
+  protected captureTable(id: string): void {
+    const arrange = this.viewport()?.captureTable();
+    if (!arrange) { this.store.log('error', 'Nothing is being played: Play the scene, play to where the tutorial should begin, then take its table.'); return; }
+    this.store.updateTutorial(id, { arrange }, true);
+    this.store.log('system', `The tutorial deals the table as it is now: ${arrange.length} zone${arrange.length === 1 ? '' : 's'} arranged.`);
   }
 
   protected exportFile(): void {

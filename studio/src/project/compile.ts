@@ -41,7 +41,7 @@ export type HookName = (typeof HOOK_NAMES)[number];
  * or one object's own script (`object` is its key, `name` what to call it).
  */
 export interface ScriptPlace {
-  part: 'script' | 'accepts' | 'canTake' | 'object';
+  part: 'script' | 'accepts' | 'canTake' | 'object' | 'step';
   zone?: string;
   object?: string;
   name?: string;
@@ -70,6 +70,8 @@ export interface CompiledScene {
     objects: Record<string, Partial<Record<string, RuleFn>>>;
     /** Each screen widget's templates, as functions: `widget:<id>:text`, `widget:<id>:value`. */
     binds: Record<string, () => string>;
+    /** Each tutorial step's script, by the step's id: run as the step begins, awaited. */
+    steps: Record<string, RuleFn>;
   };
 }
 
@@ -129,8 +131,12 @@ function findSyntaxLine(source: string, message: string, compile: (src: string) 
   return lines.length;
 }
 
-function check(source: string, params: string, place: ScriptPlace): ScriptProblem | undefined {
-  const compile = (src: string) => { new Function(params, `"use strict";\n${src}\n`); };
+// eslint-disable-next-line @typescript-eslint/no-empty-function
+const AsyncFunction = Object.getPrototypeOf(async function () {}).constructor as FunctionConstructor;
+
+function check(source: string, params: string, place: ScriptPlace, async = false): ScriptProblem | undefined {
+  const make = async ? AsyncFunction : Function;
+  const compile = (src: string) => { new make(params, `"use strict";\n${src}\n`); };
   try {
     compile(source);
     return undefined;
@@ -238,6 +244,17 @@ export function compileSceneSource(scene: SceneDoc, pages: readonly PageDoc[] = 
       binds.push(`__binds[${JSON.stringify(`${key}:${field}`)}] = () => ${body};`);
     }
   }
+  // Each tutorial step's script: an async function in the scene's scope, awaited as its step begins.
+  const steps: string[] = [];
+  for (const t of scene.tutorials ?? []) {
+    t.steps.forEach((step, i) => {
+      if (!step.script.trim()) return;
+      const name = `${t.name} · step ${i + 1}`;
+      const problem = check(step.script, '', { part: 'step', object: step.id, name }, true);
+      if (problem) { problems.push(problem); return; }
+      steps.push(`__steps[${JSON.stringify(step.id)}] = async function () {\n${step.script}\n};`);
+    });
+  }
   if (problems.length) return { ok: false, problems };
 
   const hooks = HOOK_NAMES.map((h) => `${h}: typeof ${h} === 'function' ? ${h} : undefined`).join(', ');
@@ -247,7 +264,8 @@ export function compileSceneSource(scene: SceneDoc, pages: readonly PageDoc[] = 
     .map((h) => `${h}: typeof ${h} === 'function' ? ${h} : undefined`).join(', ');
   const source = `"use strict";\n${preamble}${scene.script}\n;const __outer = { ${outer} };\nconst __objects = {};\n${objects.join('\n')}\n`
     + `const __binds = {};\n${show}\n${binds.join('\n')}\n`
-    + `return { hooks: { ${hooks} }, rules: { ${rules.join(',\n')} }, objects: __objects, binds: __binds };`;
+    + `const __steps = {};\n${steps.join('\n')}\n`
+    + `return { hooks: { ${hooks} }, rules: { ${rules.join(',\n')} }, objects: __objects, binds: __binds, steps: __steps };`;
   try {
     // Checked whole: each part compiled alone, so what fails now is a clash between them.
     new Function('__api', '__things', '__selves', '__fail', source);
@@ -269,6 +287,6 @@ function clashHint(message: string): string {
 
 /** "column · accepts, line 3: ...", "discard · script, line 2: ..." */
 export function describeProblem(p: ScriptProblem): string {
-  const where = p.part === 'script' ? 'Scene script' : p.part === 'object' ? `${p.name} · script` : `${p.zone} · ${p.part}`;
+  const where = p.part === 'script' ? 'Scene script' : p.part === 'object' ? `${p.name} · script` : p.part === 'step' ? `${p.name} · script` : `${p.zone} · ${p.part}`;
   return `${where}${p.line ? `, line ${p.line}` : ''}: ${p.message}`;
 }

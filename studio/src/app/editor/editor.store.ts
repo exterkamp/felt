@@ -1,3 +1,4 @@
+import { type StepDoc, type TutorialDoc, newStep, newTutorial } from '../../project/tutorial';
 import { computed } from '@angular/core';
 import { patchState, signalStore, withComputed, withHooks, withMethods, withState } from '@ngrx/signals';
 import { compileScene } from '../../project/compile';
@@ -28,7 +29,7 @@ export type Tab = 'details' | 'world' | 'reference' | 'build';
  * The centre's document tabs: the viewport, the scene's script, or an
  * object's script by its key (`zone:discard`).
  */
-export type Doc = 'viewport' | 'script' | 'flow' | 'devices' | 'ui' | 'particles' | 'stats' | `${ObjectKind}:${string}`;
+export type Doc = 'viewport' | 'script' | 'flow' | 'devices' | 'ui' | 'particles' | 'stats' | 'tutorials' | `${ObjectKind}:${string}`;
 export type Selection = { kind: 'zone' | 'label' | 'button' | 'seat' | 'deck' | 'widget' | 'page'; id: string };
 export type LogLevel = 'info' | 'error' | 'system';
 export interface ConsoleLine { id: number; level: LogLevel; text: string }
@@ -61,11 +62,14 @@ interface EditorState {
   particle: string | null;
   /** In the Statistics tab: the statistic being edited. */
   stat: string | null;
+  /** In the Tutorials tab: the scene's tutorial being edited, and the step of it (null: the tutorial's own settings). */
+  tutorial: string | null;
+  step: string | null;
 }
 
 const initial: EditorState = {
   project: null, missing: false, sceneId: '', selection: null, tab: 'details', doc: 'viewport', openDocs: [], logOpen: false, snap: 5, snapshots: [], at: 0,
-  save: 'saved', lines: [], unseenErrors: 0, playing: false, pageId: null, playFrom: 'start', uiStyle: null, particle: null, stat: null,
+  save: 'saved', lines: [], unseenErrors: 0, playing: false, pageId: null, playFrom: 'start', uiStyle: null, particle: null, stat: null, tutorial: null, step: null,
 };
 
 export const EditorStore = signalStore(
@@ -119,7 +123,7 @@ export const EditorStore = signalStore(
       /** The document showing: the chosen one, or the viewport if its object has gone (undo, a scene switch). */
       activeDoc: computed<Doc>(() => {
         const doc = store.doc();
-        if (doc === 'viewport' || doc === 'script' || doc === 'flow' || doc === 'devices' || doc === 'ui' || doc === 'particles' || doc === 'stats') return doc;
+        if (doc === 'viewport' || doc === 'script' || doc === 'flow' || doc === 'devices' || doc === 'ui' || doc === 'particles' || doc === 'stats' || doc === 'tutorials') return doc;
         const s = scene();
         return s && projectObjects(store.project()!, s).some((o) => objectKey(o) === doc) ? doc : 'viewport';
       }),
@@ -504,6 +508,68 @@ export const EditorStore = signalStore(
       selectStat(id: string | null): void {
         patchState(store, { stat: id });
       },
+
+      // --- tutorials ---------------------------------------------------------------
+      /** A new tutorial of the scene's, with a first step, selected in the Tutorials tab. */
+      addTutorial(): void {
+        const s = store.scene();
+        if (!s) return;
+        let n = 1;
+        const name = () => (n === 1 ? 'howToPlay' : `howToPlay${n}`);
+        while (s.tutorials.some((t) => t.name === name())) n++;
+        const made = newTutorial(newId('tu'), name());
+        made.steps.push({ ...newStep(newId('st')), title: 'Welcome', text: `How to play ${s.name}.` });
+        edit((_, scene) => { scene.tutorials.push(made); });
+        patchState(store, { tutorial: made.id, step: null, doc: 'tutorials' });
+      },
+      selectTutorial(id: string | null, step: string | null = null): void {
+        patchState(store, { tutorial: id, step });
+      },
+      updateTutorial(id: string, patch: Partial<TutorialDoc>, commitNow = false): void {
+        edit((_, s) => { const t = s.tutorials.find((x) => x.id === id); if (t) Object.assign(t, patch); }, { commit: commitNow });
+      },
+      /** Deletes a tutorial; a button that started it does nothing now, and is said. */
+      removeTutorial(id: string): void {
+        edit((p, s) => {
+          s.tutorials = s.tutorials.filter((t) => t.id !== id);
+          for (const w of [...p.pages.flatMap((g) => g.widgets), ...p.scenes.flatMap((x) => x.hud)]) {
+            if (w.action === `tutorial:${id}`) { w.action = ''; log('system', `The button "${w.text || w.name}" started that tutorial: it now does nothing.`); }
+          }
+        });
+        patchState(store, { tutorial: null, step: null });
+      },
+      /** A step after `after` (or at the end), selected. */
+      addStep(tutorialId: string, after?: string): void {
+        const made = newStep(newId('st'));
+        edit((_, s) => {
+          const t = s.tutorials.find((x) => x.id === tutorialId);
+          if (!t) return;
+          const at = after ? t.steps.findIndex((x) => x.id === after) + 1 : t.steps.length;
+          t.steps.splice(at || t.steps.length, 0, made);
+        });
+        patchState(store, { tutorial: tutorialId, step: made.id });
+      },
+      updateStep(tutorialId: string, stepId: string, patch: Partial<StepDoc>, commitNow = false): void {
+        edit((_, s) => {
+          const st = s.tutorials.find((x) => x.id === tutorialId)?.steps.find((x) => x.id === stepId);
+          if (st) Object.assign(st, patch);
+        }, { commit: commitNow });
+      },
+      moveStep(tutorialId: string, stepId: string, by: -1 | 1): void {
+        edit((_, s) => {
+          const steps = s.tutorials.find((x) => x.id === tutorialId)?.steps;
+          const at = steps?.findIndex((x) => x.id === stepId) ?? -1;
+          if (!steps || at < 0 || at + by < 0 || at + by >= steps.length) return;
+          [steps[at], steps[at + by]] = [steps[at + by], steps[at]];
+        });
+      },
+      removeStep(tutorialId: string, stepId: string): void {
+        edit((_, s) => {
+          const t = s.tutorials.find((x) => x.id === tutorialId);
+          if (t) t.steps = t.steps.filter((x) => x.id !== stepId);
+        });
+        patchState(store, { step: null });
+      },
       /** A new particle effect from a preset, selected in the Particles tab. */
       addParticle(preset: string): void {
         const p = store.project();
@@ -690,6 +756,17 @@ export const EditorStore = signalStore(
           const zone = s.zones.find((z) => z.id === id);
           if (zone) Object.assign(zone, patch);
           if (patch.id) for (const d of s.decks) if (d.startsIn === id) d.startsIn = patch.id;
+          // Its tutorials name it too: they follow the new name.
+          if (patch.id) {
+            for (const t of s.tutorials) {
+              for (const a of t.arrange) if (a.zone === id) a.zone = patch.id;
+              for (const st of t.steps) {
+                if (st.from === id) st.from = patch.id;
+                if (st.to === id) st.to = patch.id;
+                for (const sp of st.spots) if (sp.zone === id) sp.zone = patch.id;
+              }
+            }
+          }
           // A deck starts in one zone: given copies, a zone is no deck's home - said, not silently.
           if (zone && zone.repeat > 1) {
             for (const d of s.decks) {

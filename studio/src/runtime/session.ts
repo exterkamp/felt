@@ -3,6 +3,7 @@ import { type CompiledScene, compileScene, describeProblem } from '../project/co
 import type { ProjectDoc, SceneDoc } from '../project/project.js';
 import { type Game, type OptionsHost, startGame } from './game.js';
 import type { RecordStore } from './records.js';
+import { TutorialRun } from './tutorial-run.js';
 
 // A project being played on a board: the game of the scene in play, and
 // what a page around it shows of it - the status line, whether undo and
@@ -27,6 +28,8 @@ export interface SessionView {
   turn: { title: string; color: string; ai: boolean; thinking: boolean } | null;
   /** The scene in play. */
   scene: SceneDoc | null;
+  /** The tutorial running: its name, title, and the step showing (from 0) of how many. */
+  tutorial: { id: string; title: string; step: number; of: number } | null;
 }
 
 export interface SessionOptions {
@@ -40,10 +43,13 @@ export interface SessionOptions {
   compiled?: Readonly<Record<string, CompiledScene>>;
   /** Where its games and their events are kept. None: nothing is recorded (a device preview). */
   records?: RecordStore;
+  /** Run this tutorial (by id) at once, in place of the opening page or a deal. */
+  tutorial?: string;
 }
 
 export class Session {
-  private state: SessionView = { status: '', canUndo: false, canRedo: false, won: null, turn: null, scene: null };
+  private state: SessionView = { status: '', canUndo: false, canRedo: false, won: null, turn: null, scene: null, tutorial: null };
+  private running: TutorialRun | undefined;
   private readonly listeners = new Set<(view: SessionView) => void>();
   private stopped = false;
   private readonly timers = new Set<ReturnType<typeof setTimeout>>();
@@ -85,7 +91,8 @@ export class Session {
     if (!scene) return { ok: false, problems: [`There is no scene ${options.sceneId ?? project.start} to play.`] };
     const problems = session.play(scene);
     if (problems) return { ok: false, problems };
-    if (project.startPage && !options.deal) session.game.showPage(project.startPage);
+    if (options.tutorial) session.tutorial(options.tutorial);
+    else if (project.startPage && !options.deal) session.game.showPage(project.startPage);
     else void session.newGame();
     return { ok: true, session };
   }
@@ -119,13 +126,15 @@ export class Session {
         if (!game) return;
         const seat = game.turn;
         this.set({
-          canUndo: game.history.canUndo && !game.thinking,
-          canRedo: game.history.canRedo && !game.thinking,
+          // Not through a tutorial: its steps go one way.
+          canUndo: game.history.canUndo && !game.thinking && !this.running,
+          canRedo: game.history.canRedo && !game.thinking && !this.running,
           turn: seat ? { title: seat.title, color: seat.color, ai: seat.ai, thinking: game.thinking } : null,
         });
       },
       // A scene, by its name or id: played next, once this hook is done.
       goto: (name) => queueMicrotask(() => this.goto(name)),
+      tutorial: (id) => queueMicrotask(() => this.tutorial(id)),
       options: this.playerOptions,
       particles: this.project.particles,
       records: this.options.records ? { store: this.options.records, stats: this.project.stats, project: this.project.id } : undefined,
@@ -138,9 +147,56 @@ export class Session {
     return undefined;
   }
 
+  /**
+   * Runs a tutorial: its scene played on its own deal, a step at a time. Once
+   * it is over - done, or skipped - a game of that scene is dealt afresh.
+   */
+  tutorial(id: string): boolean {
+    if (this.stopped) return false;
+    const scene = this.project.scenes.find((s) => s.tutorials.some((t) => t.id === id || t.name === id));
+    const doc = scene?.tutorials.find((t) => t.id === id || t.name === id);
+    if (!scene || !doc) { this.log('error', `There is no tutorial "${id}".`); return false; }
+    this.endTutorial();
+    if (this.view.scene?.id !== scene.id || !this.current) {
+      const problems = this.play(scene);
+      if (problems) { for (const p of problems) this.log('error', p); return false; }
+    }
+    this.log('system', `▶ ${scene.name} · ${doc.title || doc.name}`);
+    this.set({ won: null });
+    const run = new TutorialRun(this.current, scene, doc, {
+      board: this.board,
+      wait: (ms) => new Promise<void>((resolve) => {
+        if (this.stopped) return;
+        const t = setTimeout(() => { this.timers.delete(t); if (!this.stopped) resolve(); }, ms);
+        this.timers.add(t);
+      }),
+      changed: (step) => { if (this.running === run) this.set({ tutorial: step < 0 ? null : { id: doc.id, title: doc.title, step, of: doc.steps.length } }); },
+      done: () => {
+        if (this.running !== run) return;
+        this.running = undefined;
+        this.set({ tutorial: null });
+        void this.newGame();
+      },
+    });
+    this.running = run;
+    this.set({ canUndo: false, canRedo: false, tutorial: { id: doc.id, title: doc.title, step: -1, of: doc.steps.length } });
+    void run.start();
+    return true;
+  }
+
+  /** The tutorial running, if one is. */
+  get tutorialRun(): TutorialRun | undefined { return this.running; }
+
+  private endTutorial(): void {
+    this.running?.stop();
+    this.running = undefined;
+    if (this.state.tutorial) this.set({ tutorial: null });
+  }
+
   /** Plays a scene of the project, dealt afresh, on the same board. */
   goto(name: string): void {
     if (this.stopped) return;
+    this.endTutorial();
     const scene = this.project.scenes.find((s) => s.name === name || s.id === name);
     if (!scene) { this.log('error', `goto: there is no scene "${name}".`); return; }
     const problems = this.play(scene);
@@ -150,21 +206,25 @@ export class Session {
   }
 
   newGame(): Promise<void> {
+    this.endTutorial();
     this.set({ won: null });
     return this.current.newGame();
   }
 
   undo(): void {
+    if (this.running) return;
     this.set({ won: null });
     void this.current.undo();
   }
 
   redo(): void {
+    if (this.running) return;
     void this.current.redo();
   }
 
   stop(): void {
     if (this.stopped) return;
+    this.endTutorial();
     this.stopped = true;
     for (const t of this.timers) clearTimeout(t);
     this.timers.clear();

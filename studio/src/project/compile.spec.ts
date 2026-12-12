@@ -414,7 +414,7 @@ describe('pages', () => {
     expect(p.pages.find((x) => x.id === p.scenes[0].wonPage)?.name).toBe('won');
     const menu = p.pages.find((x) => x.name === 'mainMenu')!;
     // Its Play names the scene it plays.
-    expect(menu.widgets.filter((w) => w.kind === 'button').map((w) => w.action)).toEqual([`scene:${p.scenes[0].id}`, `show:${p.pages[1].id}`, `show:${p.pages[2].id}`, `show:${p.pages[3].id}`]);
+    expect(menu.widgets.filter((w) => w.kind === 'button').map((w) => w.action)).toEqual([`scene:${p.scenes[0].id}`, `tutorial:${p.scenes[0].tutorials[0].id}`, `show:${p.pages[1].id}`, `show:${p.pages[2].id}`, `show:${p.pages[3].id}`]);
   });
 });
 
@@ -428,7 +428,7 @@ describe('the flow graph', () => {
     expect(g.nodes.map((n) => name(n.id))).toEqual(['start', 'mainMenu', 'rules', 'settings', 'records', 'paused', 'won', 'Table']);
     expect(g.edges.map((e) => `${name(e.from)} -${e.kind}-> ${name(e.to)}`).sort()).toEqual([
       'Table -action-> paused', 'Table -won-> won',
-      'mainMenu -action-> rules', 'mainMenu -action-> Table', 'mainMenu -action-> settings', 'mainMenu -action-> records',
+      'mainMenu -action-> rules', 'mainMenu -action-> Table', 'mainMenu -action-> Table', 'mainMenu -action-> settings', 'mainMenu -action-> records',
       'paused -action-> mainMenu', 'paused -action-> Table', 'paused -action-> settings', 'paused -action-> records',
       'start -start-> mainMenu',
       'won -action-> mainMenu', 'won -action-> Table',

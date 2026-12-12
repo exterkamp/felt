@@ -128,5 +128,10 @@ export function actionTitle(action: string, pages: readonly { id: string; name: 
   if (action === 'redo') return 'Redo';
   if (action.startsWith('show:')) return `Show ${pages.find((p) => p.id === action.slice(5))?.name ?? '(gone)'}`;
   if (action.startsWith('scene:')) return `Play ${scenes.find((s) => s.id === action.slice(6))?.name ?? '(gone)'}`;
+  if (action.startsWith('tutorial:')) {
+    const id = action.slice(9);
+    const t = scenes.flatMap((s) => (s as { tutorials?: { id: string; name: string; title: string }[] }).tutorials ?? []).find((x) => x.id === id);
+    return `Tutorial ${t ? t.title || t.name : '(gone)'}`;
+  }
   return '';
 }

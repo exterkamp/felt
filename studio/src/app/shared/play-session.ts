@@ -21,6 +21,8 @@ export class PlaySession {
   readonly turn = signal<SessionView['turn']>(null);
   /** The scene in play. */
   readonly scene = signal<SceneDoc | null>(null);
+  /** The tutorial running, and its step. */
+  readonly tutorial = signal<SessionView['tutorial']>(null);
 
   private constructor(private readonly core: Session) {
     const show = (v: SessionView) => {
@@ -30,6 +32,7 @@ export class PlaySession {
       this.won.set(v.won);
       this.turn.set(v.turn);
       this.scene.set(v.scene);
+      this.tutorial.set(v.tutorial);
     };
     show(core.view);
     core.onChange(show);
@@ -46,6 +49,7 @@ export class PlaySession {
   }
 
   goto(name: string): void { this.core.goto(name); }
+  startTutorial(id: string): boolean { return this.core.tutorial(id); }
   newGame(): Promise<void> { return this.core.newGame(); }
   undo(): void { this.core.undo(); }
   redo(): void { this.core.redo(); }

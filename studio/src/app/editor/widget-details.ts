@@ -138,6 +138,13 @@ const DOCK_TITLES: Record<Dock, string> = {
                     <option [value]="'scene:' + sc.id" [selected]="w.action === 'scene:' + sc.id">Play {{ sc.name }}</option>
                   }
                 </optgroup>
+                <optgroup label="Start a tutorial">
+                  @for (sc of store.project()?.scenes ?? []; track sc.id) {
+                    @for (t of sc.tutorials; track t.id) {
+                      <option [value]="'tutorial:' + t.id" [selected]="w.action === 'tutorial:' + t.id">Tutorial {{ sc.name }} › {{ t.title || t.name }}</option>
+                    }
+                  }
+                </optgroup>
               </select>
             </div>
             <p class="wide hint" style="margin:0">Done after its onPress (and the scene's), unless that returned true. No script needed.

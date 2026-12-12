@@ -5,6 +5,7 @@ import {
 } from './project.js';
 import { PARTICLE_PRESETS, particleFrom } from './particles.js';
 import type { StatDoc } from './stats.js';
+import { type SpotDoc, type StepDoc, type TutorialDoc, newStep } from './tutorial.js';
 import { DEFAULT_STYLE, feltTheme } from './ui-theme.js';
 
 // Example projects: whole games made in the studio, nothing outside it.
@@ -25,6 +26,15 @@ const widget = (overrides: Partial<WidgetDoc> & Pick<WidgetDoc, 'name' | 'kind' 
 const page = (name: string, backdrop: PageDoc['backdrop'], widgets: WidgetDoc[], color = '#0d2b20'): PageDoc => ({
   id: newId('g'), name, backdrop, color, widgets, links: [], script: '',
 });
+
+/** A tutorial's step: what it says, what it lights, what it waits for. */
+const step = (overrides: Partial<StepDoc>): StepDoc => ({ ...newStep(newId('st')), ...overrides });
+/** What a step lights: a zone (a copy of it, or every copy), a card wherever it is, a button. */
+const lit = {
+  zone: (zone: string, index = -1): SpotDoc => ({ zone, index, card: '', button: '' }),
+  card: (card: string): SpotDoc => ({ zone: '', index: -1, card, button: '' }),
+  button: (button: string): SpotDoc => ({ zone: '', index: -1, card: '', button }),
+};
 
 const zone = (overrides: Partial<ZoneDoc> & Pick<ZoneDoc, 'id' | 'kind' | 'x' | 'y'>): ZoneDoc => ({
   ...newZone(EMPTY_SCENE, overrides.kind, overrides.x, overrides.y), ...overrides,
@@ -135,6 +145,7 @@ function onLeave({ from }) {
 export function klondike(): ProjectDoc {
   const now = Date.now();
   const tableId = newId('s');
+  const lessonId = newId('tu');
   // The game's screens: a main menu it opens on, the rules, a pause menu, and the page for a win.
   const rules = page('rules', 'dim', [
     widget({ name: 'title', kind: 'text', style: 'title', dock: 'center', text: 'How to play' }),
@@ -179,7 +190,8 @@ export function klondike(): ProjectDoc {
   const mainMenu = page('mainMenu', 'solid', [
     widget({ name: 'title', kind: 'text', style: 'title', dock: 'center', text: 'KLONDIKE' }),
     widget({ name: 'play', kind: 'button', style: 'primary', dock: 'center', text: 'Play', action: `scene:${tableId}` }),
-    widget({ name: 'howTo', kind: 'button', style: 'secondary', dock: 'center', text: 'How to Play', action: `show:${rules.id}` }),
+    widget({ name: 'tutorial', kind: 'button', style: 'secondary', dock: 'center', text: 'Show Me How', action: `tutorial:${lessonId}` }),
+    widget({ name: 'howTo', kind: 'button', style: 'secondary', dock: 'center', text: 'Rules', action: `show:${rules.id}` }),
     widget({ name: 'settings', kind: 'button', style: 'secondary', dock: 'center', text: 'Options', action: `show:${settings.id}` }),
     widget({ name: 'statistics', kind: 'button', style: 'secondary', dock: 'center', text: 'Statistics', action: `show:${records.id}` }),
     widget({ name: 'record', kind: 'text', style: 'note', dock: 'center', text: '{allTime.played} played · {allTime.wins} won · fastest {clock(allTime.fastest)}' }),
@@ -202,6 +214,32 @@ export function klondike(): ProjectDoc {
     widget({ name: 'again', kind: 'button', style: 'primary', dock: 'center', text: 'Play Again', action: `scene:${tableId}` }),
     widget({ name: 'quit', kind: 'button', style: 'secondary', dock: 'center', text: 'Main Menu', action: `show:${mainMenu.id}` }),
   ]);
+  // How to play, shown on the table: a deal from a seed, with the cards each lesson needs put where it needs them.
+  const lesson: TutorialDoc = {
+    id: lessonId, name: 'howToPlay', title: 'How to play Klondike', seed: 7,
+    arrange: [
+      { zone: 'column', index: 0, cards: 'A♣' },
+      { zone: 'column', index: 1, cards: '9♦ 7♥' },
+      { zone: 'column', index: 2, cards: 'Q♣ J♦ 8♠' },
+      { zone: 'column', index: 3, cards: '4♠ 5♦ 6♣ K♥' },
+    ],
+    steps: [
+      step({ title: 'Klondike', text: 'Get every card up onto the four foundations: each suit, from ace to king.' }),
+      step({ title: 'The foundations', text: 'Each one starts with an ace and climbs by suit - A, 2, 3 and on up to K.', spots: [lit.zone('foundation')], shape: 'rect' }),
+      step({ title: 'Aces go up', text: 'An ace can always go home.', hint: 'Drag the A♣ up to a foundation - or just tap it.',
+        spots: [lit.card('A♣'), lit.zone('foundation')], until: 'move', from: 'column', fromIndex: 0, to: 'foundation', card: 'A♣' }),
+      step({ title: 'The columns', text: 'Build the seven columns down, a rank at a time, red on black and black on red.', spots: [lit.zone('column')], shape: 'rect' }),
+      step({ title: 'Red on black', text: 'A red 7 goes on a black 8.', hint: 'Drag the 7♥ onto the 8♠.',
+        spots: [lit.card('7♥'), lit.card('8♠')], until: 'move', from: 'column', fromIndex: 1, to: 'column', toIndex: 2, card: '7♥' }),
+      step({ title: 'Turned up', text: 'Once nothing covers a face-down card, it turns up by itself - and can be played.', spots: [lit.zone('column', 1)], shape: 'rect' }),
+      step({ title: 'Kings in the gaps', text: 'An empty column takes only a king.', hint: 'Drag the K♥ into the empty column.',
+        spots: [lit.card('K♥'), lit.zone('column', 0)], until: 'move', from: 'column', fromIndex: 3, to: 'column', toIndex: 0, card: 'K♥' }),
+      step({ title: 'The stock', text: 'Stuck? Turn a card from the stock onto the waste.', hint: 'Tap the stock.', spots: [lit.zone('stock')], until: 'tap', to: 'stock' }),
+      step({ title: 'The waste', text: 'Its top card plays like any other. When the stock runs out, tap it again to turn the waste back over.',
+        spots: [lit.zone('waste'), lit.zone('stock')] }),
+      step({ title: 'Over to you', text: 'That is all of it. A fresh deal is next - good luck!' }),
+    ],
+  };
   const scene = {
     id: tableId,
     name: 'Table',
@@ -247,6 +285,7 @@ export function klondike(): ProjectDoc {
     ],
     seats: [],
     decks: [{ ...newDeck(), startsIn: 'stock' }],
+    tutorials: [lesson],
     script: KLONDIKE_SCRIPT,
   };
   return { format: PROJECT_FORMAT, id: newId('p'), name: 'Klondike', created: now, updated: now, start: scene.id, scenes: [scene],
@@ -511,6 +550,31 @@ export function crazyEights(): ProjectDoc {
       { id: 'east', title: 'East', kind: 'ai', color: '#b07fd8', script: COMPUTER_SCRIPT },
     ],
     decks: [{ ...newDeck(), startsIn: 'stock', back: '#1f3f7a' }],
+    tutorials: [{
+      id: newId('tu'), name: 'howToPlay', title: 'How to play Crazy Eights', seed: 8,
+      // Every hand chosen, so the computers' turns go as the steps say: West and East each have just one card they can play.
+      arrange: [
+        { zone: 'discard', index: 0, cards: '7♠' },
+        { zone: 'mine', index: 0, cards: '7♥ 8♣ Q♠ 10♠ K♦ 5♣ 9♠' },
+        { zone: 'westHand', index: 0, cards: '2♣ 4♣ 9♦ J♣ K♥ 6♣ 5♠' },
+        { zone: 'eastHand', index: 0, cards: '2♦ 4♦ 3♥ 6♦ 9♣ J♠ 10♣' },
+      ],
+      steps: [
+        // The deal set the suit to follow from the card it turned up; the tutorial put another there.
+        step({ title: 'Crazy Eights', text: 'Be the first to play every card in your hand.', script: 'state.suit = discard.topCard.suit;\nshow();' }),
+        step({ title: 'Follow the pile', text: 'Play onto the discard pile a card of its suit - or of its rank.', spots: [lit.zone('discard')] }),
+        step({ title: 'Match the rank', text: 'Your 7♥ matches the 7♠ - and then hearts are wanted.', hint: 'Drag the 7♥ onto the pile.',
+          spots: [lit.card('7♥'), lit.zone('discard')], until: 'move', from: 'mine', to: 'discard', card: '7♥' }),
+        step({ title: 'Their turns', text: 'West plays, then East: each has to follow hearts, or a king.', spots: [lit.zone('westHand'), lit.zone('eastHand'), lit.zone('discard')], until: 'turn' }),
+        step({ title: 'Eights are wild', text: 'Nothing of yours follows the 3♥ - but an eight goes on anything.', hint: 'Drag the 8♣ onto the pile.',
+          spots: [lit.card('8♣'), lit.zone('discard')], until: 'move', from: 'mine', to: 'discard', card: '8♣' }),
+        step({ title: 'Name the suit', text: 'Whoever plays an eight says which suit comes next.', hint: 'Pick spades.',
+          spots: [lit.button('pickSpades')], shape: 'rect', until: 'press', to: 'pickSpades' }),
+        step({ title: 'Spades now', text: 'West and East follow spades.', spots: [lit.zone('westHand'), lit.zone('eastHand'), lit.zone('discard')], until: 'turn' }),
+        step({ title: 'Can\'t go?', text: 'Draw a card instead. If it plays, play it - or Pass.', spots: [lit.button('draw'), lit.zone('stock')], shape: 'rect' }),
+        step({ title: 'Queens and aces', text: 'A queen skips the next player. An ace turns play round. Over to you - a fresh deal is next.' }),
+      ],
+    }],
     script: EIGHTS_SCRIPT,
   };
   const stats = [
@@ -674,6 +738,7 @@ export function blackjack(): ProjectDoc {
       },
       { ...newDeck(), id: 'blue', packs: 3, startsIn: 'shoe', back: '#1e3f8b', theme: 'casino' },
     ],
+    tutorials: [],
     script: BLACKJACK_SCRIPT,
   };
   return { format: PROJECT_FORMAT, id: newId('p'), name: 'Blackjack', created: now, updated: now, start: scene.id, scenes: [scene], pages: [], startPage: '', flow: {}, build: newBuild('Blackjack'), theme: feltTheme(), options: [], stats: [],
@@ -964,6 +1029,7 @@ export function goFish(): ProjectDoc {
       { id: 'computer', title: 'Computer', kind: 'ai', color: '#e0a36b', script: FISH_COMPUTER_SCRIPT },
     ],
     decks: [{ ...newDeck(), startsIn: 'pond', back: '#1b5e73' }],
+    tutorials: [],
     script: FISH_SCRIPT,
   };
   return {

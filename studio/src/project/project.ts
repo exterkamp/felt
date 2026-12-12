@@ -6,6 +6,7 @@
 // the browser, what a project file holds, and what a standalone game ships
 // with. The runtime (studio/runtime) turns a scene of it into a Table.
 
+import { type TutorialDoc, readTutorial } from './tutorial.js';
 import type { ObjectKind } from './hooks.js';
 import { DEFAULT_STYLE, type UiTheme, feltTheme, readTheme } from './ui-theme.js';
 import { type ParticleDoc, particleProblems, readParticle } from './particles.js';
@@ -209,7 +210,8 @@ export interface WidgetDoc {
    * What pressing it does, with no script: '' nothing; 'close' its page;
    * 'undo' or 'redo' the last action (unavailable, the button is disabled);
    * `show:<page id>`; `scene:<scene id>` - play that scene, dealt afresh
-   * (the scene in play included: that is a new game). After its onPress,
+   * (the scene in play included: that is a new game); `tutorial:<tutorial id>`
+   * - run one of a scene's tutorials, in that scene. After its onPress,
    * unless that returned true.
    */
   action: string;
@@ -432,6 +434,8 @@ export interface SceneDoc {
   seats: SeatDoc[];
   /** The decks, by name. */
   decks: DeckDoc[];
+  /** Its tutorials: the rules shown a step at a time, on a deal chosen to show them (project/tutorial.ts). */
+  tutorials: TutorialDoc[];
   /**
    * The scene's script: helpers, state and the hooks the runtime calls -
    * `setup()`, `onTap(card, zone)`, `onMove(move)`, `isWon()`, `onWin()`,
@@ -679,7 +683,7 @@ function onTap(card, zone) {
 /** A scene with nothing in it, for making things outside one. */
 export const EMPTY_SCENE: SceneDoc = {
   id: '', name: '', board: { width: 480, height: 720, background: '#13463a' }, zones: [], labels: [], buttons: [], hud: [], hudLayout: 'around', wonPage: '', firstSeat: '', phases: [], viewer: 'turn', links: [], mirror: { option: '', value: '' }, seats: [],
-  decks: [], script: '',
+  decks: [], tutorials: [], script: '',
 };
 
 export function newSeat(scene: SceneDoc): SeatDoc {
@@ -709,7 +713,7 @@ export function newScene(name: string, board: BoardDoc): SceneDoc {
     id: newId('s'), name, board: { ...board },
     zones: [{ ...newZone(EMPTY_SCENE, 'pile', board.width / 2, board.height / 2), id: 'stock', facing: 'down' }],
     labels: [], buttons: [], hud: [], hudLayout: 'around', wonPage: '', firstSeat: '', phases: [], viewer: 'turn', links: [], mirror: { option: '', value: '' }, seats: [],
-    decks: [{ ...newDeck(), startsIn: 'stock' }],
+    decks: [{ ...newDeck(), startsIn: 'stock' }], tutorials: [],
     script: STARTER_SCRIPT,
   };
 }
@@ -801,8 +805,8 @@ function readWidget(o: Record<string, unknown>): WidgetDoc {
     option: str(o['option'], ''),
     stats: Array.isArray(o['stats']) ? (o['stats'] as unknown[]).filter((x): x is string => typeof x === 'string') : [],
     columns: o['columns'] === 'game' || o['columns'] === 'all' ? o['columns'] : 'both', onRise: str(o['onRise'], ''), onFall: str(o['onFall'], ''),
-    // An action is one of the four kinds, or none: nothing else means anything.
-    action: /^(close|undo|redo|show:.+|scene:.+)$/.test(str(o['action'], '')) ? str(o['action'], '') : '', script: str(o['script'], ''),
+    // An action is one of the kinds, or none: nothing else means anything.
+    action: /^(close|undo|redo|show:.+|scene:.+|tutorial:.+)$/.test(str(o['action'], '')) ? str(o['action'], '') : '', script: str(o['script'], ''),
   };
 }
 
@@ -871,6 +875,7 @@ function readScene(raw: Record<string, unknown>): SceneDoc {
       script: str(o['script'], ''),
     })),
     decks: readDecks(raw),
+    tutorials: list(raw['tutorials']).map((t) => readTutorial(t, newId('tu'))),
     script: str(raw['script'], ''),
   };
 }
@@ -935,6 +940,7 @@ export function projectProblems(project: ProjectDoc): string[] {
   const pages = new Set(project.pages.map((p) => p.id));
   const scenes = new Set(project.scenes.map((s) => s.id));
   const target = (to: string) => pages.has(to) || scenes.has(to);
+  const tutorials = new Set(project.scenes.flatMap((sc) => sc.tutorials.map((t) => t.id)));
   if (!scenes.has(project.start)) out.push('The start scene is not one of the scenes.');
   if (project.startPage && !pages.has(project.startPage)) out.push('The page the game opens on is not one of the pages.');
   const styleOf = new Map(project.theme.styles.map((x) => [x.id, x]));
@@ -971,6 +977,7 @@ export function projectProblems(project: ProjectDoc): string[] {
     }
     if (w.action.startsWith('show:') && !pages.has(w.action.slice(5))) out.push(`${where}: the button "${w.name}" shows a page that is not there.`);
     if (w.action.startsWith('scene:') && !scenes.has(w.action.slice(6))) out.push(`${where}: the button "${w.name}" plays a scene that is not there.`);
+    if (w.action.startsWith('tutorial:') && !tutorials.has(w.action.slice(9))) out.push(`${where}: the button "${w.name}" starts a tutorial that is not there.`);
   };
   for (const page of project.pages) {
     for (const w of page.widgets) actionProblem(`The page "${page.name}"`, w);
@@ -1014,9 +1021,11 @@ export function removeReferences(project: ProjectDoc, id: string): string[] {
   const out: string[] = [];
   const holders = [...project.pages.map((p) => ({ name: `the page "${p.name}"`, widgets: p.widgets, links: p.links })),
     ...project.scenes.map((s) => ({ name: `the scene "${s.name}"`, widgets: s.hud, links: s.links }))];
+  // A scene going takes its tutorials with it: a button that started one of them as well.
+  const gone = new Set(project.scenes.find((s) => s.id === id)?.tutorials.map((t) => `tutorial:${t.id}`) ?? []);
   for (const h of holders) {
     for (const w of h.widgets) {
-      if (w.action === `show:${id}` || w.action === `scene:${id}`) {
+      if (w.action === `show:${id}` || w.action === `scene:${id}` || gone.has(w.action)) {
         w.action = '';
         out.push(`${h.name}'s button "${w.text || w.name}" now does nothing`);
       }

@@ -393,6 +393,47 @@ glance. Nothing happens by itself here, and on a computer's turn there are
 no arrows: none of it is yours to move. It is the engine's
 `routeMap(board).show(table)` (and `routes(table)` for the data).
 
+## Tutorials
+
+A scene's **Tutorials** tab holds walkthroughs that teach the rules one step
+at a time, on a deal you choose. Each step darkens the table except what it
+is about (zones, a copy of one, a card wherever it is, a button on the felt)
+and puts its words beside it.
+
+A step moves on when:
+
+- **Next is pressed:** it only talks.
+- **The player makes a move:** only that move can be made, from here to
+  there and optionally with a named card. Every other card stays put and
+  every other zone refuses it. It moves on by itself once the move lands.
+- **The player taps a zone**, or **presses a button** (an eight's suit).
+- **The computers have played:** computer turns wait through every other
+  step, so they happen when a step talks about them.
+- **A time has passed.**
+
+A step's **script** runs, awaited, as the step begins, with the scene's
+names and helpers in scope. Use it for scripted moves:
+`await move(westHand.top, discard); nextTurn();`. With a fixed deal and
+seed, the computers' own `aiTurn` plays the same way every time, so their
+turns in a tutorial are known in advance.
+
+**The deal** is the scene's own `setup()`, run from the tutorial's seed.
+Afterwards, each zone listed gets its cards (bottom first, as
+`3♣- K♠ 7♥+`; `+` is face up, `-` face down, nothing keeps the facing of
+the place it goes to). Each card is swapped in from wherever it was. A
+list that names every card on the table is laid out exactly. **Use the
+table in play** captures a game being played. The deal happens behind a
+curtain, so the swaps aren't seen. State that `setup()` worked out from
+the cards it dealt (Crazy Eights' suit to follow) is worked out again in
+the first step's script.
+
+It is played from the tab's Play button, or from a page button whose
+action is *Start a tutorial* (Klondike's main menu: Show Me How). Undo is
+off throughout. When it ends, done or skipped, a fresh game of the scene
+is dealt. Klondike and Crazy Eights each come with one
+(`project/tutorial.ts`, `runtime/tutorial-run.ts`; the dark is felt's
+`spotlightOf`).
+
 ## Trying it on every screen
 
 The Devices tab plays the game on several screens at once - phones,

@@ -35,7 +35,10 @@ nothing at all. It is 21 kB gzipped, with no dependencies.
 - **Game plumbing.** Undo and redo, saves that resume on reload,
   selection and hints, turns (`Turns`: passing, skipping, reversing, rounds
   and a turn's phases), and readouts, toasts and screen-reader
-  announcements.
+  announcements. For tutorials, `spotlightOf(board)` darkens the table
+  except for holes cut round zones, cards or rectangles. The holes follow
+  their targets and take the pointer, and a caption with Back and Next sits
+  where it covers none of them.
 - **More than cards.** Chips that make change, a dealer button, seeded dice
   and a cribbage peg board.
 - **Paint for the felt.** Lettering, outlines, SVG art and nine classic

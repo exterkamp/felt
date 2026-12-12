@@ -3,7 +3,8 @@ import {
 } from '@angular/core';
 import { MatTooltip } from '@angular/material/tooltip';
 import { type Board, CARD_HEIGHT, CARD_WIDTH, routeMap } from '@exterkamp/felt';
-import { instanceAt } from '../../project/project';
+import { instanceAt, instanceIds } from '../../project/project';
+import { cardText } from '../../project/tutorial';
 import { previewScene } from '../../runtime/game';
 import { type Hud, createHud } from '../../runtime/hud';
 import { boardIn } from '../shared/felt-board';
@@ -378,6 +379,41 @@ export class SceneViewport {
     this.store.setPlaying(true);
     this.store.log('system', `▶ Playing "${s.name}" (seed ${started.session.game.seed})`);
     return true;
+  }
+
+  /** Plays a tutorial of the scene's: playing stops first, if it was. */
+  playTutorial(id: string): boolean {
+    if (this.session()) this.stop();
+    const s = this.store.scene();
+    if (!s || !this.board || !s.tutorials.some((t) => t.id === id)) return false;
+    this.store.commit();
+    this.disposePreview?.();
+    this.disposePreview = undefined;
+    this.fitBoard();
+    this.disposeHud();
+    const project = this.store.project()!;
+    const started = PlaySession.start(this.board, project, (level, text) => this.store.log(level, text),
+      { hud: this.stage().nativeElement, sceneId: s.id, tutorial: id, records: recordsFor(project.id) });
+    if (!started.ok) {
+      for (const p of started.problems) this.store.log('error', p);
+      this.store.setLogOpen(true);
+      this.rebuildPreview();
+      return false;
+    }
+    this.session.set(started.session);
+    this.store.setPlaying(true);
+    return true;
+  }
+
+  /** The table in play, every zone copy's cards with their facing - a tutorial's deal. None while nothing is played. */
+  captureTable(): { zone: string; index: number; cards: string }[] | undefined {
+    const session = this.session();
+    const scene = session?.scene();
+    if (!session || !scene) return undefined;
+    return scene.zones.flatMap((z) => instanceIds(z).map((copy, index) => {
+      const zone = session.game.table.zone(copy);
+      return { zone: z.id, index, cards: (zone?.list ?? []).map((c) => cardText(c.card, true)).join(' ') };
+    }));
   }
 
   undoGame(): void { this.session()?.undo(); }

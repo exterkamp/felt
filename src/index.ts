@@ -129,3 +129,5 @@ export { AnnounceQueue, Announcer, announce, announcerOf } from './ui/announce.j
 export type { AnnounceOptions, AnnouncePolicy, Announcement, Politeness } from './ui/announce.js';
 export { prefersReducedMotion } from './ui/motion.js';
 export * from './pieces/index.js';
+export { Spotlight, darkPath, holeAround, holeBox, placeCaption, spotlightOf, targetRect } from './ui/spotlight.js';
+export type { SpotHandlers, SpotHole, SpotShape, SpotStep, SpotTarget } from './ui/spotlight.js';

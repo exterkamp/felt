@@ -170,6 +170,47 @@ await shot('03-inspect-column');
   check(await until(`${reachLines}.length === 0`, 2000), 'Routes off: the arrows are gone');
 }
 
+// A tutorial: Klondike's, from the Tutorials tab - its deal arranged (the A♣ alone in the first column), the table
+// dark but for what a step is about, Next to go on, only the move asked for allowed, the move made by a real drag
+// going on by itself, Undo off throughout; skipped, a real game is dealt.
+{
+  const S = `__editor.viewport().session()`;
+  const caption = `document.querySelector('.felt-spotlight__caption')?.innerText ?? ''`;
+  const stepNow = `(${S}?.tutorial()?.step ?? -9)`;
+  await evaluate(`__editor.store.setDoc('tutorials')`);
+  check(await until(`!!document.querySelector('app-tutorial-panel') && document.querySelector('app-tutorial-panel').innerText.includes('How to play Klondike')`, 3000),
+    'the Tutorials tab lists the scene\'s tutorial');
+  await evaluate(`[...document.querySelectorAll('app-tutorial-panel .row')].find((r) => r.textContent.includes('How to play'))?.click()`);
+  await evaluate(`[...document.querySelectorAll('app-tutorial-panel button.play')][0]?.click()`);
+  check(await until(`${stepNow} === 0 && /Get every card up/.test(${caption})`, 20000), 'Play: it deals, and the first step shows, the table dark behind its words');
+  check(await evaluate(`${S}.game.table.zone('column-0').list.map((c) => c.card.rank + c.card.suit).join()`) === 'Aclubs', 'its deal is arranged: the A♣ alone in the first column');
+  check(await evaluate(`${S}.game.table.zone('column-0').takes(${S}.game.table.zone('column-0').top) === undefined`), 'while a step only talks, no card can be picked up');
+  await evaluate(`document.querySelector('.felt-spotlight__next').click()`);
+  check(await until(`${stepNow} === 1`, 3000), 'Next goes on');
+  await evaluate(`document.querySelector('.felt-spotlight__next').click()`);
+  check(await until(`${stepNow} === 2 && !document.querySelector('.felt-spotlight__next')`, 3000), 'a step that waits for a move has no Next');
+  const g = `${S}.game.table`;
+  check(await evaluate(`${g}.zone('column-3').takes(${g}.zone('column-3').top) === undefined && !!${g}.zone('column-0').takes(${g}.zone('column-0').top)`),
+    'only the card asked for can be picked up');
+  check(await evaluate(`!${g}.zone('column-1').accepts([${g}.zone('column-0').topCard], ${g}.zone('column-0')) && ${g}.zone('foundation-0').accepts([${g}.zone('column-0').topCard], ${g}.zone('column-0'))`),
+    'and only dropped where it is asked to go');
+  check(await evaluate(`(document.querySelector('.felt-spotlight path')?.getAttribute('d')?.match(/Z/g)?.length ?? 0) >= 3`), 'the dark has holes cut in it: the ace, and the foundations');
+  await shot('03c-tutorial-step');
+  const ace = await evaluate(`(() => { const c = ${g}.zone('column-0').top; return { x: c.x, y: c.y }; })()`);
+  const home = await evaluate(`(() => { const r = ${g}.zone('foundation-0').bounds(); return { x: r.x + r.width / 2, y: r.y + r.height / 2 }; })()`);
+  await dragBoard(ace, home);
+  check(await until(`${stepNow} === 3`, 5000), `the ace dragged home: the step goes on by itself (${await evaluate(stepNow)})`);
+  check(await evaluate(`[...document.querySelectorAll('.overlay-bar button')].find((b) => b.textContent.includes('Undo'))?.disabled === true`),
+    'Undo is off through a tutorial');
+  check(/step 4 of 10/.test(await evaluate(`document.querySelector('.tutorial-chip')?.textContent ?? ''`)), 'the play bar says which step it is');
+  await evaluate(`document.querySelector('.felt-spotlight__skip').click()`);
+  check(await until(`!${S}?.tutorial() && document.querySelector('.felt-spotlight').style.display === 'none' && ${S}.game.table.zone('stock').size === 24`, 8000),
+    'Skip: the tutorial is over, the dark gone, a real game dealt');
+  await clickText('Stop');
+  await until(`!__editor.store.playing()`, 3000);
+  await evaluate(`__editor.store.setDoc('viewport')`);
+}
+
 // Drag the stock somewhere else, then undo it.
 const stockAt = await evaluate(`(() => { const z = __editor.store.scene().zones[0]; return { x: z.x, y: z.y }; })()`);
 const stockHandle = await evaluate(`(() => { const r = [...document.querySelectorAll('.handle')].find((h) => h.textContent.trim().split(' ')[0] === 'stock').getBoundingClientRect();
@@ -206,8 +247,8 @@ check(await until(`!document.querySelector('.felt-page.edit') && !document.query
 
 // The flow: pages and scenes as a graph, linked by dragging.
 await clickText('Flow', '.docs button');
-check(await until(`document.querySelectorAll('app-flow-panel .node').length === 8 && document.querySelectorAll('app-flow-panel path.edge').length === 13`, 3000),
-  'the Flow tab draws Klondike\'s flow: start, six pages, the table; thirteen links');
+check(await until(`document.querySelectorAll('app-flow-panel .node').length === 8 && document.querySelectorAll('app-flow-panel path.edge').length === 14`, 3000),
+  'the Flow tab draws Klondike\'s flow: start, six pages, the table; fourteen links (Show Me How runs its tutorial, on the table)');
 await sleep(400);
 await shot('02c-flow');
 const centre = (sel) => evaluate(`(() => { const r = document.querySelector(${JSON.stringify(sel)}).getBoundingClientRect(); return { x: r.x + r.width / 2, y: r.y + r.height / 2 }; })()`);
@@ -396,7 +437,7 @@ await evaluate(`__editor.store.editPage(__editor.store.project().pages.find((p) 
 const playBg = `[...document.querySelectorAll('.felt-page:not([hidden]) .felt-hud__button')].find((b) => b.textContent.trim() === 'Play')`;
 check(await until(`(() => { const b = ${playBg}; return b && getComputedStyle(b).backgroundColor === 'rgb(51, 102, 204)' && getComputedStyle(b).borderTopLeftRadius === '20px'; })()`, 5000),
   'and so does the main menu\'s Play button in the viewport: the style, not the widget, decides');
-const howTo = await evaluate(`getComputedStyle([...document.querySelectorAll('.felt-page:not([hidden]) .felt-hud__button')].find((b) => b.textContent.includes('How to'))).backgroundColor`);
+const howTo = await evaluate(`getComputedStyle([...document.querySelectorAll('.felt-page:not([hidden]) .felt-hud__button')].find((b) => b.textContent.includes('Rules'))).backgroundColor`);
 check(howTo === 'rgb(233, 220, 180)', `a Secondary button keeps its own look (${howTo})`);
 await evaluate(`__editor.store.undo()`);
 // A preset: the whole theme, one undo step.
@@ -443,10 +484,18 @@ await evaluate(pageHelpers);
 check(await until(`${openPage} === 'KLONDIKE' && __editor.viewport().session()?.game.table.cards.length === 0`, 8000), 'it opens on its main menu, with nothing dealt');
 await sleep(500);
 await shot('03b-main-menu');
-await evaluate(`pageButton('How to Play').click()`);
-check(await until(`${openPage} === 'KLONDIKE How'`, 3000), '"How to Play" (a button\'s action) opens the rules over the menu');
+await evaluate(`pageButton('Rules').click()`);
+check(await until(`${openPage} === 'KLONDIKE How'`, 3000), '"Rules" (a button\'s action) opens the rules over the menu');
 await evaluate(`pageButton('Back').click()`);
 check(await until(`${openPage} === 'KLONDIKE'`, 3000), '"Back" closes it, back to the menu');
+// "Show Me How": a button whose action starts the tutorial - the menu closed, the lesson's deal dealt, its first step showing.
+await evaluate(`pageButton('Show Me How').click()`);
+check(await until(`${openPage} === '' && __editor.viewport().session()?.tutorial()?.step === 0 && /Get every card up/.test(document.querySelector('.felt-spotlight__caption')?.innerText ?? '')`, 20000),
+  '"Show Me How" (a button\'s action) closes the menu and starts the tutorial');
+await evaluate(`document.querySelector('.felt-spotlight__skip').click()`);
+check(await until(`!__editor.viewport().session().tutorial() && __editor.viewport().session().game.table.zone('stock').size === 24`, 8000), 'skipped, a real game is dealt');
+await evaluate(`__editor.viewport().session().game.showPage(__editor.store.project().startPage)`);
+check(await until(`${openPage} === 'KLONDIKE'`, 3000), 'and the menu opened again over it');
 await evaluate(`pageButton('Play').click()`);
 check(await until(`__editor.store.playing() && __editor.viewport().session()?.game.table.zone('column-6')?.size === 7 && ${openPage} === ''`, 15000), '"Play" closes the menu and deals: seven cards in the last column');
 await until(`__editor.viewport().session().game.zones.column.every((c) => c.topCard?.faceUp)`, 8000);

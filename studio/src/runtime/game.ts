@@ -17,6 +17,7 @@ import {
   sceneObjects, instanceAt, mirrorScene,
 } from '../project/project.js';
 import { type CardLike, cardHelpers, dataOf } from './helpers.js';
+import { type CardSpec, type Layout, arrange } from '../project/tutorial.js';
 import { type Hud, type WidgetHandle, createHud } from './hud.js';
 import { PaintSet, type ZoneHandle, buildZones, depthOf, flatZones, paintButton, paintMark, paintScene } from './zones.js';
 
@@ -47,6 +48,8 @@ export interface GameHost {
   changed?(): void;
   /** Where the screen's widgets go: the element the board is shown in. None, no HUD. */
   hud?: HTMLElement;
+  /** Start a tutorial, by its id (a button's action): the host plays its scene and runs it. */
+  tutorial?(id: string): void;
   /** Play another scene (`goto`, or a button's action): the host ends this game and starts that one. */
   goto?(scene: string): void;
   /** The player's options: what each is now (by option id), and keeping a new value. None, every option as it starts. */
@@ -137,11 +140,39 @@ export interface Game {
   readonly elapsed: number | undefined;
   /** Opens a page - the game's first page, a menu - by id. */
   showPage(id: string): void;
-  /** Deals a new game: the table is cleared and `setup()` runs. */
-  newGame(seed?: number): Promise<void>;
+  /** Deals a new game: the table is cleared and `setup()` runs - then, if asked, cards are put where they are wanted. */
+  newGame(seed?: number, deal?: DealOptions): Promise<void>;
+  /** A tutorial's say over what the player may do, and when the computers play; null, none. */
+  coach(rules: Coach | null): void;
+  /** Runs a tutorial step's script, awaited; the player touches nothing till it is done. False if there is none. */
+  runStep(id: string): Promise<boolean>;
+  /** Resolves once no action of the player's is under way. */
+  idle(): Promise<void>;
   undo(): Promise<boolean>;
   redo(): Promise<boolean>;
   destroy(): void;
+}
+
+/** A tutorial's deal: cards put where they are wanted once setup() has dealt (project/tutorial.ts's arrange). */
+export interface DealOptions {
+  arrange?: readonly { zone: string; cards: readonly CardSpec[] }[];
+}
+
+/**
+ * A tutorial's say over the game: what the player may pick up, drop, tap and
+ * press now, and when a computer may begin its turn. Each left out is
+ * allowed (and the computers play when they would).
+ */
+export interface Coach {
+  mayTake?(cards: readonly Card[], from: Zone): boolean;
+  mayDrop?(cards: readonly Card[], from: Zone | undefined, to: Zone): boolean;
+  mayTap?(card: Card | undefined, zone: Zone | undefined): boolean;
+  /** A button on the felt or the screen (not a page's). */
+  mayPress?(name: string): boolean;
+  /** A button was pressed, as allowed. */
+  pressed?(name: string): void;
+  /** Resolves when the computer whose turn it is may begin it. */
+  computers?(): Promise<void>;
 }
 
 /** Starts a scene's game on a board. Fails with the script's problems if it does not compile. */
@@ -257,6 +288,9 @@ export function startGame(scene: SceneDoc, host: GameHost, seed = Math.floor(Mat
   let lastHuman = whoseTurn()?.ai ? undefined : whoseTurn();
   let thinking = false;
   let turnToken = 0;
+  /** A tutorial's rules over the game, and whether its step's script is running. */
+  let coach: Coach | null = null;
+  let stepping = false;
   /** Inside onTurnEnd: the turn is passing, and may not be passed again. */
   let ending = false;
   /** What the ended turn's onTurnEnd is still doing: the next turn waits for it, a computer's turn's undo step too. */
@@ -266,8 +300,8 @@ export function startGame(scene: SceneDoc, host: GameHost, seed = Math.floor(Mat
     : whoseTurn() && !whoseTurn()?.ai ? whoseTurn() : lastHuman);
   /** May the person at the screen touch this zone's cards now? */
   const mayTouch = (owner: string) => {
-    // Nothing is picked up while an action is still under way.
-    if (acting) return false;
+    // Nothing is picked up while an action is still under way, or a tutorial's script is showing something.
+    if (acting || stepping) return false;
     if (!seats.length) return true;
     const seat = whoseTurn();
     if (thinking || !seat || seat.ai) return false;
@@ -281,13 +315,19 @@ export function startGame(scene: SceneDoc, host: GameHost, seed = Math.floor(Mat
     // No rule, no drop: a zone takes what a player lets go on it only when its rule says it may.
     accepts: doc.accepts.trim() ? (cards, zone, from) => {
       try {
+        if (coach?.mayDrop && !coach.mayDrop(cards, from, zone)) return false;
         return !!defined[doc.id]?.accepts?.(cards, zone, from, index, zone.topCard);
       } catch (error) {
         report(`${doc.id} · accepts`, error);
         return false;
       }
     } : () => false,
-    canTake: doc.canTake.trim() || seats.length ? (cards, zone) => {
+    // With seats, or a tutorial that may narrow what is picked up: always asked.
+    canTake: (cards, zone) => {
+      if (stepping) return false;
+      if (coach?.mayTake && !coach.mayTake(cards, zone)) return false;
+      // No rule and no turns: anything may be picked up, as the table has it.
+      if (!doc.canTake.trim() && !seats.length) return true;
       if (!mayTouch(doc.owner)) return false;
       if (!doc.canTake.trim()) return true;
       try {
@@ -296,7 +336,7 @@ export function startGame(scene: SceneDoc, host: GameHost, seed = Math.floor(Mat
         report(`${doc.id} · canTake`, error);
         return false;
       }
-    } : undefined,
+    },
   }));
 
   // Every zone knows its owner (`zone.owner === you`), and every seat its zones.
@@ -543,6 +583,7 @@ export function startGame(scene: SceneDoc, host: GameHost, seed = Math.floor(Mat
     if (action === 'close') { hidePage(page?.id); return; }
     if (action.startsWith('show:')) { showPage(action.slice(5)); return; }
     if (action.startsWith('scene:')) { hideAll(); host.goto?.(action.slice(6)); }
+    if (action.startsWith('tutorial:')) { hideAll(); host.tutorial?.(action.slice(9)); }
   }
   // #endregion
 
@@ -882,6 +923,7 @@ export function startGame(scene: SceneDoc, host: GameHost, seed = Math.floor(Mat
   }
 
   let hooks: Partial<Record<HookName, RuleFn>> = {};
+  let stepScripts: Record<string, RuleFn> = {};
   let objectHooks: Record<string, Partial<Record<string, RuleFn>>> = {};
   try {
     const ran = compiled.scene.run(api, things, selves, (key, error) => report(`${objectNames.get(key) ?? key} · script`, error));
@@ -889,6 +931,7 @@ export function startGame(scene: SceneDoc, host: GameHost, seed = Math.floor(Mat
     defined = ran.rules;
     objectHooks = ran.objects;
     binds = ran.binds;
+    stepScripts = ran.steps ?? {};
   } catch (error) {
     report('Scene script', error);
   }
@@ -982,8 +1025,10 @@ export function startGame(scene: SceneDoc, host: GameHost, seed = Math.floor(Mat
     if (!found.page) {
       // Pressed while the last action is still settling (the cards just turned still flying): pressed once it has.
       if (acting) { void whenIdle().then(() => pressWidget(id)); return; }
-      if (dealing || history.busy || (won || lost) || open.length) return;
+      if (dealing || history.busy || (won || lost) || open.length || stepping) return;
       if (seats.length && (thinking || whoseTurn()?.ai)) return;
+      if (coach?.mayPress && !coach.mayPress(found.doc.name)) return;
+      coach?.pressed?.(found.doc.name);
     }
     const handle = (found.page ? pageHuds.get(found.page.id) : hud)?.handles.get(id) as WidgetHandle | undefined;
     if (!handle || !handle.enabled) return;
@@ -1129,6 +1174,11 @@ export function startGame(scene: SceneDoc, host: GameHost, seed = Math.floor(Mat
       host.log('error', `${seat.title} is played by the computer, but the seat "${seat.id}" has no aiTurn: it cannot play. Give it one (Details › Script).`);
       return;
     }
+    // In a tutorial, not till its step says the computers may play.
+    if (coach?.computers) {
+      await coach.computers();
+      if (token !== turnToken || ended) return;
+    }
     await host.wait(450);
     // Not till the player's action has quite finished: the computer's turn is a step of its own.
     await whenIdle();
@@ -1176,11 +1226,14 @@ export function startGame(scene: SceneDoc, host: GameHost, seed = Math.floor(Mat
   undoButtons();
 
   const offTap = table.on('tap', ({ card, zone, pointer }) => {
-    if (dealing || history.busy || (won || lost)) return;
+    if (dealing || history.busy || (won || lost) || stepping) return;
     if (seats.length && (thinking || whoseTurn()?.ai)) return;
     // A button, then a scripted label, are on top of the felt; a card or a zone's place is under them.
     const button = card ? undefined : buttons.find((b) => b.hit(pointer.x, pointer.y));
+    if (button && coach?.mayPress && !coach.mayPress(button.doc.name)) return;
+    if (!button && coach?.mayTap && !coach.mayTap(card ? dataOf(card) as Card : undefined, zone)) return;
     if (button) {
+      coach?.pressed?.(button.doc.name);
       button.flash();
       emit('press', { button: button.doc.name });
       action(`press ${button.doc.name}`, () => {
@@ -1238,6 +1291,26 @@ export function startGame(scene: SceneDoc, host: GameHost, seed = Math.floor(Mat
   // While cards are held, every zone that would take them is lit: where they may go is seen before they go.
   table.draggable({ flick: { loose: false }, targets: 'target' });
 
+  /** A tutorial's deal: the cards it names put in their places, at once - each swapped with the card there. */
+  function arrangeTable(wanted: NonNullable<DealOptions['arrange']>): void {
+    const layout: Layout = {};
+    for (const zone of table.zones as readonly Zone[]) {
+      layout[zone.id] = zone.list.map((c) => ({ id: c.card.id, suit: c.card.suit, rank: c.card.rank, faceUp: c.card.faceUp }));
+    }
+    const made = arrange(layout, wanted);
+    for (const p of made.problems) host.log('error', `Tutorial deal: ${p}`);
+    void table.sync(Object.fromEntries(Object.entries(made.layout).map(([id, cards]) => [id, cards.map((c) => c.id)])), { instant: true });
+    for (const [id, cards] of Object.entries(made.layout)) {
+      const forced = table.zone(id)?.faceUp;
+      for (const c of cards) {
+        const sprite = table.card(c.id);
+        const up = forced ?? c.faceUp;
+        if (sprite && sprite.card.faceUp !== up) sprite.setFaceUp(up);
+      }
+    }
+    refreshVisibility();
+  }
+
   /** After undo or redo: an AI's turn is never stopped in, so keep going till a person's. */
   async function travel(kind: 'undo' | 'redo', step: () => Promise<boolean>, more: () => boolean): Promise<boolean> {
     if (thinking || lost) return false;
@@ -1275,7 +1348,25 @@ export function startGame(scene: SceneDoc, host: GameHost, seed = Math.floor(Mat
     get record() { return current; },
     get elapsed() { return current ? wonAfter ?? Math.round(performance.now() - dealtAt) : undefined; },
     showPage,
-    async newGame(next = Math.floor(Math.random() * 1e6)) {
+    coach(rules) { coach = rules; },
+    idle: () => whenIdle(),
+    async runStep(id) {
+      const fn = stepScripts[id];
+      if (!fn) return false;
+      await whenIdle();
+      stepping = true;
+      try {
+        await history.group(async () => { await fn(); }, 'tutorial');
+      } catch (error) {
+        report('Tutorial step · script', error);
+      } finally {
+        stepping = false;
+        host.changed?.();
+        refresh();
+      }
+      return true;
+    },
+    async newGame(next = Math.floor(Math.random() * 1e6), deal: DealOptions = {}) {
       hideAll();
       finishRecord();
       current = undefined;
@@ -1316,6 +1407,7 @@ export function startGame(scene: SceneDoc, host: GameHost, seed = Math.floor(Mat
             emit('game', { scene: scene.name, seed });
           }
           await call('setup');
+          if (deal.arrange?.length && !ended) arrangeTable(deal.arrange);
         } finally {
           dealing = false;
           refreshVisibility();
