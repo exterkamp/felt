@@ -27,6 +27,9 @@
         <span class="material-symbols-outlined" aria-hidden="true">undo</span>Undo</button>
       <button class="ue-btn" type="button" [disabled]="!s.canRedo()" (click)="s.redo()" matTooltip="Redo (ctrl+shift+z)" matTooltipShowDelay="400">
         <span class="material-symbols-outlined" aria-hidden="true">redo</span>Redo</button>
+      <button class="ue-btn" type="button" [class.on]="showRoutes()" [attr.aria-pressed]="showRoutes()" (click)="showRoutes.set(!showRoutes())"
+        matTooltip="Show where cards can go: an arrow from each zone to every zone the rules let its cards go to, now" matTooltipShowDelay="400">
+        <span class="material-symbols-outlined" aria-hidden="true">route</span>Routes</button>
       <button class="ue-btn" type="button" (click)="s.newGame()"><span class="material-symbols-outlined" aria-hidden="true">refresh</span>New Game</button>
     </div>
   } @else {

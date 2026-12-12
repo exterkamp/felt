@@ -2,7 +2,7 @@ import {
   Component, DestroyRef, type ElementRef, afterNextRender, computed, effect, inject, signal, untracked, viewChild,
 } from '@angular/core';
 import { MatTooltip } from '@angular/material/tooltip';
-import { type Board, CARD_HEIGHT, CARD_WIDTH } from '@exterkamp/felt';
+import { type Board, CARD_HEIGHT, CARD_WIDTH, routeMap } from '@exterkamp/felt';
 import { instanceAt } from '../../project/project';
 import { previewScene } from '../../runtime/game';
 import { type Hud, createHud } from '../../runtime/hud';
@@ -50,6 +50,8 @@ export class SceneViewport {
   /** Where the canvas sits in the stage, and units-to-pixels: the handles follow it. */
   protected readonly overlay = signal({ left: 0, top: 0, width: 0, height: 0, scale: 1 });
   protected readonly session = signal<PlaySession | null>(null);
+  /** While playing: an arrow from every zone to every zone its cards could go to now, by the rules. */
+  protected readonly showRoutes = signal(false);
   /** The table's centre lines, shown while a drag is held on one. */
   protected readonly guides = signal<{ x: boolean; y: boolean }>({ x: false, y: false });
 
@@ -133,6 +135,21 @@ export class SceneViewport {
       this.store.project()?.theme;
       if (this.store.playing()) return;
       untracked(() => this.schedulePreview());
+    });
+    // The route map follows the game in play: a new scene's table, and the rules asked again as turns pass.
+    effect(() => {
+      const session = this.session();
+      const on = this.showRoutes();
+      session?.scene();
+      session?.turn();
+      session?.status();
+      untracked(() => {
+        if (!this.board) return;
+        const map = routeMap(this.board);
+        if (!session || !on) { map.hide(); return; }
+        if (map.shown !== session.game.table) map.show(session.game.table);
+        else map.refresh();
+      });
     });
     // The selected widget is outlined on the screen.
     effect(() => {

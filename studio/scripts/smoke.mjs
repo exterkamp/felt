@@ -830,6 +830,19 @@ for (const [hand, at] of [['westHand', { x: 60, y: 330 }], ['eastHand', { x: 420
   check(await until(`${eg}.zones.mine.cards.some((s) => s.card.id === ${JSON.stringify(c.id)}) && ${eg}.zones.${hand}.size === ${sizes.there} && !${eg}.table.moving.size && !${eg}.table.busy`, 4000)
     && await evaluate(`${eg}.turn?.id === 'you'`), `a card dropped on ${hand === 'stock' ? 'the stock' : `${hand === 'westHand' ? "West" : "East"}'s hand`} is refused: back in yours, still your turn`);
 }
+// The route map: Routes on, an arrow from each zone to each one its cards could go to now - here only from your
+// hand to the discard, and only your playable cards on it. Off, gone.
+{
+  const rm = `${eg}.table.board.services.get('routeMap')`;
+  await clickText('Routes', '.overlay-bar button');
+  check(await until(`${rm}?.shown === ${eg}.table`, 2000), 'Routes on: the route map shows the game in play');
+  const want = await evaluate(`(() => { const g = ${eg}; return g.zones.mine.cards.filter((s) => g.zones.discard.accepts([s.card], g.zones.mine)).map((s) => s.card.id).join(','); })()`);
+  const got = await evaluate(`${rm}.routes.map((r) => r.from.id + '>' + r.to.id + ':' + r.cards.map((c) => c.id).join(',')).join(' | ')`);
+  check(got === (want ? `mine>discard:${want}` : ''), `every route is your hand to the discard, with just your playable cards - none to West, East or the stock: ${got || 'none'}`);
+  await shot('12b-eights-routes');
+  await clickText('Routes', '.overlay-bar button');
+  check(await until(`!${rm}.shown && ${rm}.routes.length === 0`, 2000), 'Routes off: the arrows are gone');
+}
 
 // Your turn: a card you can play onto the discard, or Draw. The computer's
 // whole turn can be over between two looks, so it is counted by its undo

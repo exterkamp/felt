@@ -354,6 +354,18 @@ turn waits to begin; a computer's turn is a step of its own, and undo never
 stops inside one. A screen button can be an Undo or Redo (its action),
 disabled when there is nothing to undo or redo.
 
+## Seeing where cards can go
+
+While playing in the editor, **Routes** (in the game's bar) draws an arrow
+from each zone to every zone the rules let its cards go to right now, with
+the cards that can make each move on the arrow (`Q♠ 3♠`, or a count). It
+asks the same rules a drag does - the zone's drag mode, its `canTake` and
+whose turn it is, then each other zone's `accepts` - so a computer's hand
+that takes your cards, or a foundation that takes nothing, shows at a
+glance. Nothing happens by itself here, and on a computer's turn there are
+no arrows: none of it is yours to move. It is the engine's
+`routeMap(board).show(table)` (and `routes(table)` for the data).
+
 ## Trying it on every screen
 
 The Devices tab plays the game on several screens at once - phones,

@@ -89,6 +89,8 @@ export type {
 } from './table/table.js';
 export { HIGHLIGHT_STYLES, Highlights, highlights } from './table/highlight.js';
 export type { Highlight, HighlightLook, HighlightOptions, HighlightStyle, HighlightTarget } from './table/highlight.js';
+export { RouteMap, routeMap, routes } from './table/routes.js';
+export type { CardRoute, RouteMapOptions } from './table/routes.js';
 export { SelectionSet, decideTap, hintMove, legalMoves, legalTargets } from './table/moves.js';
 export type {
   Carded, HintOptions, LegalMove, LegalMovesOptions, RuleZone, SelectionChange, Tap, TapAction, TapRules,

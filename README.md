@@ -29,7 +29,9 @@ nothing at all. It is 21 kB gzipped, with no dependencies.
   them. A dragged card lifts and leans into the pull.
 - **A table to build games on.** Zones own their cards and rules decide what
   can move where. Drag, flick and tap-to-move all ask those rules, and
-  `sync` shows a game state that lives anywhere.
+  `sync` shows a game state that lives anywhere. `routes(table)` lists
+  every move the rules allow right now, and `routeMap(board)` draws them
+  as arrows, for debugging.
 - **Game plumbing.** Undo and redo, saves that resume on reload,
   selection and hints, turns (`Turns`: passing, skipping, reversing, rounds
   and a turn's phases), and readouts, toasts and screen-reader
