@@ -349,6 +349,8 @@ void main() {
 
 export const CHIP_FRAGMENT = /* glsl */ `#version 300 es
 precision highp float;
+// 1: only the shadows, into the shadow mask (blended by MAX); 2: only the chips, over the mask laid down.
+uniform float u_pass;
 precision highp sampler2DArray;
 uniform sampler2DArray u_atlas;
 uniform float u_frontFacing; // 1 if the GPU's front face is the camera-facing one
@@ -477,6 +479,13 @@ float chipShadow(vec2 q) {
 }
 
 void main() {
+  if (u_pass < 1.5) {
+    // A shadow is as dark as the darkest shadow over a place - never darker for being cast twice.
+    float s = v_layers.w > 0.0 ? chipShadow(v_local) * v_alpha : 0.0;
+    if (s <= 0.002) discard;
+    colour = vec4(0.0, 0.0, 0.0, s);
+    return;
+  }
   mat3 m = chipRotation();
   // Four rays a pixel, in a rotated grid: the round edge stays smooth.
   vec2 px = fwidth(v_local);
@@ -486,9 +495,7 @@ void main() {
   sum += chipAt(v_local + px * vec2(0.125, 0.375), m, v_layers.x, v_layers.y);
   sum += chipAt(v_local + px * vec2(-0.375, 0.125), m, v_layers.x, v_layers.y);
   vec4 chip = sum * 0.25;
-  float shadow = v_layers.w > 0.0 && chip.a < 0.999 ? chipShadow(v_local) : 0.0;
-  float alpha = chip.a + shadow * (1.0 - chip.a);
-  colour = vec4(chip.rgb, alpha) * v_alpha;
+  colour = chip * v_alpha;
   if (colour.a <= 0.002) discard;
 }
 

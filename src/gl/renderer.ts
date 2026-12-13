@@ -123,6 +123,16 @@ export class Renderer {
   private trailWidth = 0;
   private trailHeight = 0;
   private trailProgram!: WebGLProgram;
+  /**
+   * The chips' shadows, gathered before the chips are drawn: each pixel the
+   * darkest shadow over it (blended by MAX), then laid on what is under the
+   * chips at once. Drawn one by one over each other, shadows multiplied -
+   * a stack lifted a chip at a time made a shadow three times too dark.
+   */
+  private shadowTexture: WebGLTexture | null = null;
+  private shadowFramebuffer: WebGLFramebuffer | null = null;
+  private shadowWidth = 0;
+  private shadowHeight = 0;
   private trailUniforms!: Uniforms;
   private trailVao!: WebGLVertexArrayObject;
   private stampBuffer!: WebGLBuffer;
@@ -168,7 +178,66 @@ export class Renderer {
     this.trailWidth = 0;
     this.trailHeight = 0;
     this.stampCapacity = 0;
+    this.shadowTexture = null;
+    this.shadowFramebuffer = null;
+    this.shadowWidth = 0;
+    this.shadowHeight = 0;
     this.setup();
+  }
+
+  /** The shadow mask, the canvas's size. */
+  private ensureShadows(): void {
+    const gl = this.gl;
+    const w = this.canvas.width, h = this.canvas.height;
+    if (this.shadowTexture && this.shadowWidth === w && this.shadowHeight === h) return;
+    if (this.shadowTexture) gl.deleteTexture(this.shadowTexture);
+    if (this.shadowFramebuffer) gl.deleteFramebuffer(this.shadowFramebuffer);
+    this.shadowTexture = gl.createTexture()!;
+    gl.activeTexture(gl.TEXTURE1);
+    gl.bindTexture(gl.TEXTURE_2D, this.shadowTexture);
+    gl.texStorage2D(gl.TEXTURE_2D, 1, gl.RGBA8, w, h);
+    gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MIN_FILTER, gl.NEAREST);
+    gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MAG_FILTER, gl.NEAREST);
+    gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_S, gl.CLAMP_TO_EDGE);
+    gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_T, gl.CLAMP_TO_EDGE);
+    gl.activeTexture(gl.TEXTURE0);
+    this.shadowFramebuffer = gl.createFramebuffer()!;
+    gl.bindFramebuffer(gl.FRAMEBUFFER, this.shadowFramebuffer);
+    gl.framebufferTexture2D(gl.FRAMEBUFFER, gl.COLOR_ATTACHMENT0, gl.TEXTURE_2D, this.shadowTexture, 0);
+    gl.bindFramebuffer(gl.FRAMEBUFFER, null);
+    this.shadowWidth = w;
+    this.shadowHeight = h;
+  }
+
+  /** A run of chips' shadows: gathered into the mask by MAX, then laid down once. The chip program is in use. */
+  private drawChipShadows(first: number, count: number): void {
+    const gl = this.gl;
+    this.ensureShadows();
+    gl.bindFramebuffer(gl.FRAMEBUFFER, this.shadowFramebuffer);
+    gl.viewport(0, 0, this.shadowWidth, this.shadowHeight);
+    gl.clearColor(0, 0, 0, 0);
+    gl.clear(gl.COLOR_BUFFER_BIT);
+    gl.blendEquation(gl.MAX);
+    gl.uniform1f(this.chipUniforms['u_pass'], 1);
+    gl.drawElementsInstanced(gl.TRIANGLES, 6, gl.UNSIGNED_SHORT, this.quadOffset, count);
+    this.drawCalls++;
+    gl.blendEquation(gl.FUNC_ADD);
+    gl.bindFramebuffer(gl.FRAMEBUFFER, null);
+    gl.viewport(0, 0, this.canvas.width, this.canvas.height);
+    // Laid down: black, as dark as the mask says.
+    gl.useProgram(this.trailProgram);
+    gl.activeTexture(gl.TEXTURE1);
+    gl.bindTexture(gl.TEXTURE_2D, this.shadowTexture);
+    gl.uniform1i(this.trailUniforms['u_trail'], 1);
+    gl.uniform1f(this.trailUniforms['u_alpha'], 1);
+    gl.bindVertexArray(this.trailVao);
+    gl.drawArrays(gl.TRIANGLES, 0, 6);
+    this.drawCalls++;
+    gl.activeTexture(gl.TEXTURE0);
+    gl.useProgram(this.chipProgram);
+    gl.bindVertexArray(this.cardVao);
+    this.pointInstances(first);
+    gl.uniform1f(this.chipUniforms['u_pass'], 2);
   }
 
   private setup(): void {
@@ -177,7 +246,7 @@ export class Renderer {
     this.cardProgram = link(gl, INSTANCE_VERTEX, INSTANCE_FRAGMENT);
     this.cardUniforms = uniforms(gl, this.cardProgram, [...PROJECTION_UNIFORMS, 'u_frontFacing', 'u_additiveAlpha']);
     this.chipProgram = link(gl, CHIP_VERTEX, CHIP_FRAGMENT);
-    this.chipUniforms = uniforms(gl, this.chipProgram, PROJECTION_UNIFORMS);
+    this.chipUniforms = uniforms(gl, this.chipProgram, [...PROJECTION_UNIFORMS, 'u_pass']);
 
     // The card: two columns and CARD_ROWS rows of quads, unit square.
     const grid: number[] = [];
@@ -501,6 +570,12 @@ export class Renderer {
             }
           }
           this.pointInstances(first);
+          if (run === 'chip') {
+            let shadows = false;
+            for (let k = first; k < i && !shadows; k++) shadows = instances[k * INSTANCE_FLOATS + 23] > 0;
+            if (shadows) this.drawChipShadows(first, i - first);
+            else gl.uniform1f(this.chipUniforms['u_pass'], 2);
+          }
           if (run === 'card' && bowed) {
             gl.drawElementsInstanced(gl.TRIANGLES, this.indexCount, gl.UNSIGNED_SHORT, 0, i - first);
           } else {
@@ -521,6 +596,8 @@ export class Renderer {
     // A lost context has nothing left to free, and says so by erroring.
     if (gl.isContextLost()) return;
     if (this.texture) gl.deleteTexture(this.texture);
+    if (this.shadowTexture) gl.deleteTexture(this.shadowTexture);
+    if (this.shadowFramebuffer) gl.deleteFramebuffer(this.shadowFramebuffer);
     this.dropTrail();
     gl.deleteBuffer(this.stampBuffer);
     gl.deleteProgram(this.trailProgram);
