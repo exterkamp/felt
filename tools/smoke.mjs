@@ -83,9 +83,19 @@ const until = async (expression, ms = 30000) => {
   }
   return false;
 };
+/**
+ * Goes to a page (or reloads this one) and waits for `ready` - on the new page. CDP answers a reload, and can
+ * answer a navigation, before the old page is gone: a ready check alone can pass on the page being left, and
+ * the next evaluate then lands on the new one half loaded. So the old page is marked first, and ready waits
+ * for a page without the mark.
+ */
+const go = async (url, ready, ms) => {
+  try { await evaluate('window.__smokeLeaving = true'); } catch {}
+  await send(url ? 'Page.navigate' : 'Page.reload', url ? { url } : {});
+  return until(`!window.__smokeLeaving && (${ready})`, ms);
+};
 const open = async (path, ready = '!!window.__felt') => {
-  await send('Page.navigate', { url: `${host}/${path}` });
-  if (!await until(ready)) {
+  if (!await go(`${host}/${path}`, ready)) {
     console.log(`  FAIL ${path} never came up`);
     done(1);
   }
@@ -98,17 +108,14 @@ await send('Emulation.setDeviceMetricsOverride', { width: 412, height: 915, devi
 console.log(`smoking ${host}`);
 
 // --- the index, and the way back --------------------------------------------
-await send('Page.navigate', { url: `${host}/` });
-await sleep(700);
+await go(`${host}/`, `document.querySelectorAll('a.demo').length > 0`, 15000);
 const tiles = JSON.parse(await evaluate(`JSON.stringify([...document.querySelectorAll('a.demo')].map(a => a.href))`));
 check(tiles.length === 21, `the home screen lists twenty-one demos (${tiles.length})`);
 let reachable = 0;
 let wayBack = 0;
 let boards = 0;
 for (const href of tiles) {
-  await send('Page.navigate', { url: href });
-  await sleep(300);
-  await until(`!!document.querySelector('h1') && !!window.__felt?.board?.renderer?.gl`, 8000);
+  await go(href, `!!document.querySelector('h1') && !!window.__felt?.board?.renderer?.gl`, 8000);
   if (await evaluate(`!!document.querySelector('h1')`)) reachable++;
   if (await evaluate(`(() => { const a = document.querySelector('a.home');
     return !!a && a.href === location.href.replace(/[^/]*$/, ''); })()`)) wayBack++;
@@ -927,22 +934,32 @@ const mag = JSON.parse(await evaluate(`(async () => {
   let card = f.deck().at(-1); let own = stackOf(card);
   await carry({ x: own.x + 40, y: own.y + 45 });
   const setDown = { count: count(), dx: card.x - own.x, dy: card.y - own.y, angle: card.angle, z: card.shown.z, faceUp: card.card.faceUp };
-  // Set down on another suit's stack: not pulled.
+  // Set down on another suit's stack: refused - not taken, and back to the deck it came from.
   card = f.deck().at(-1);
   const other = f.stacks().find(s => s.suit !== card.card.suit);
+  let refused = 0;
+  f.table.on('refuse', () => { refused++; });
+  const otherCount = () => f.stacks().find(s => s.suit === other.suit).count;
+  const had = otherCount();
   await carry({ x: other.x + 30, y: other.y + 40 });
-  const wrong = { count: count(), loose: f.loose().includes(card), off: Math.hypot(card.x - other.x, card.y - other.y) };
+  const wrong = { count: count(), refused, home: f.deck().at(-1) === card, taken: otherCount() - had };
+  // Set down on bare felt, over no stack: left loose, where it was let go.
+  card = f.deck().at(-1);
+  const bareAt = { x: 240, y: 420 };
+  await carry(bareAt);
+  const bare = { loose: f.loose().includes(card), off: Math.hypot(card.x - bareAt.x, card.y - bareAt.y) };
   // Flicked at its stack from a card's length below it, off to one side.
   card = f.deck().at(-1); own = stackOf(card);
   const before = count();
   await carry({ x: own.x + 25, y: own.y + 220 }, { x: -2, y: -12 });
   const flicked = { gained: count() - before, d: Math.hypot(card.x - own.x, card.y - own.y), angle: card.angle };
-  return JSON.stringify({ setDown, wrong, flicked });
+  return JSON.stringify({ setDown, wrong, bare, flicked });
 })()`));
 check(mag.setDown.count === 1 && Math.hypot(mag.setDown.dx, mag.setDown.dy) < 1 && Math.abs(mag.setDown.angle % 360) < 0.01 && mag.setDown.faceUp,
   `a card set down near its suit's stack is drawn onto it and squared up (${Math.hypot(mag.setDown.dx, mag.setDown.dy).toFixed(2)} units off)`);
-check(mag.wrong.count === 1 && mag.wrong.loose && mag.wrong.off > 30,
-  `another suit's stack does not pull it (${mag.wrong.off.toFixed(0)} units away, loose)`);
+check(mag.wrong.count === 1 && mag.wrong.taken === 0 && mag.wrong.refused === 1 && mag.wrong.home,
+  `set down on another suit's stack, it is refused: not taken, and back on the deck (${JSON.stringify(mag.wrong)})`);
+check(mag.bare.loose && mag.bare.off < 2, `set down on bare felt, it stays loose where it was let go (${mag.bare.off.toFixed(1)} units off)`);
 check(mag.flicked.gained === 1 && mag.flicked.d < 3,
   `a card flicked at its stack curves in and lands on it (${mag.flicked.d.toFixed(1)} units off)`);
 // --- the code panel: each demo shows the code it runs -----------------------
@@ -1114,8 +1131,7 @@ check(undoRun.redos === 2 && undoRun.redone.same && undoRun.redone.astray === 0 
   `redo plays both again, to the same arrangement and score (${undoRun.redone.astray} astray)`);
 check(undoRun.midFlight && undoRun.backMidFlight, 'a move undone while its card is still in the air lands back where it was');
 // Reloaded, the game comes back where it was, with no deal and its history.
-await send('Page.reload');
-await until('__felt?.columns?.length === 7');
+await go(undefined, '__felt?.columns?.length === 7');
 const resumedAt = JSON.parse(await evaluate(`JSON.stringify({ ok: __felt.resumed.ok, busy: __felt.table.busy, state: ${SOL_STATE} })`));
 await evaluate(SOL_QUIET);
 const resumed = JSON.parse(await evaluate(`JSON.stringify({ state: ${SOL_STATE}, astray: ${SOL_ASTRAY}, index: __felt.history.index,
@@ -1125,8 +1141,7 @@ check(resumedAt.ok && !resumedAt.busy && resumedAt.state === undoRun.played,
 check(resumed.state === undoRun.played && resumed.astray === 0 && resumed.index === 2 && resumed.undo,
   `and every card is in its place, with the moves still there to undo (${resumed.astray} astray)`);
 // A save that will not read: a new game, not an error.
-await send('Page.navigate', { url: `${host}/stacks.html` });
-await until('!!window.__felt?.board');
+await go(`${host}/stacks.html`, '!!window.__felt?.board');
 await evaluate(`localStorage.setItem('felt:save:felt-solitaire', '{"format":1,"game":"felt-solit'); true`);
 await open('solitaire.html', '__felt?.columns?.length === 7');
 await evaluate(SOL_QUIET);
@@ -1333,8 +1348,7 @@ check(ro.log.includes('Smoke says hello'), 'and the page logs what was said, for
 
 // --- the demo as one page: scenes, not navigations --------------------------
 console.log('\nthe demo app');
-await send('Page.navigate', { url: `${host}/` });
-await until('!!window.__feltApp?.director?.scene');
+await go(`${host}/`, '!!window.__feltApp?.director?.scene');
 const spa = JSON.parse(await evaluate(`(async () => {
   const app = window.__feltApp; const wait = (ms) => new Promise(r => setTimeout(r, ms));
   const names = [...document.querySelectorAll('a.demo')].map(a => a.getAttribute('href').replace('./', ''));
@@ -1383,8 +1397,7 @@ check(spa.afterBack === 'index' && spa.afterForward === 'stacks', `back and forw
 // A URL is a scene: a clean path pasted in, an old #/ link, a query, and somewhere that is not a demo.
 const deep = [];
 for (const [url, want] of [['/stacks', ['stacks', '/stacks']], ['/#/hands', ['hands', '/hands']], ['/throws?seed=1', ['throws', '/throws']], ['/nowhere', ['index', '/']]]) {
-  await send('Page.navigate', { url: `${host}${url}` });
-  await until(`window.__feltApp?.director?.scene === ${JSON.stringify(want[0])}`, 8000);
+  await go(`${host}${url}`, `window.__feltApp?.director?.scene === ${JSON.stringify(want[0])}`, 8000);
   const got = JSON.parse(await evaluate(`JSON.stringify([window.__feltApp?.director?.scene, location.pathname, location.hash])`));
   deep.push(got[0] === want[0] && got[1] === want[1] && got[2] === '' ? null : `${url} -> ${got.join(' ')}`);
 }
