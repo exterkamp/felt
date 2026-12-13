@@ -1783,6 +1783,7 @@ show();`;
 /** Hot Streak, you against two computers: press your luck on a deck of numbers. */
 export function hotStreak(): ProjectDoc {
   const now = Date.now();
+  const lessonId = newId('tu');
   const line = (id: string, owner: string, y: number) => zone({ id, kind: 'pile', x: 58, y, facing: 'up', drag: 'none', fan: 'right', step: 44, maxSpread: 370, owner, outline: false });
   const aimButton = (name: string, text: string, x: number, seat: string) => ({
     id: newId('b'), name, text, x, y: 528, width: 92, height: 30, color: '#ffd166', script: `function onPress() {\n  return aim(${seat});\n}\n`,
@@ -1815,6 +1816,7 @@ export function hotStreak(): ProjectDoc {
       widget({ name: 'roundNow', kind: 'stat', style: 'stat', accent: '#ffd166', dock: 'top-left', text: 'Round', value: '{state.round}' }),
       widget({ name: 'toWin', kind: 'stat', style: 'stat', accent: '#9fe3dc', dock: 'top-left', text: 'To win', value: '200' }),
       widget({ name: 'turnNow', kind: 'text', style: 'note', dock: 'top-right', text: '{whoseTurn()?.title ?? \'\'}' }),
+      widget({ name: 'howTo', kind: 'button', style: 'compact', dock: 'top-right', text: 'How to play', action: `tutorial:${lessonId}` }),
     ],
     buttons: [
       { id: newId('b'), name: 'flipButton', text: 'Flip', x: 360, y: 432, width: 92, height: 34, color: '#ffd166',
@@ -1830,7 +1832,7 @@ export function hotStreak(): ProjectDoc {
     ],
     decks: [streakDeck()],
     tutorials: [{
-      id: newId('tu'), name: 'howToPlay', title: 'How to play Hot Streak', seed: 5, arrange: [],
+      id: lessonId, name: 'howToPlay', title: 'How to play Hot Streak', seed: 5, arrange: [],
       steps: [
         // The deck is stacked: what each player flips, in turn, You - West - East.
         step({ title: 'Hot Streak', text: 'Flip cards onto your line, one a turn, and bank what it is worth before your luck runs out. First to 200 wins.',
