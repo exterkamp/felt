@@ -12,6 +12,9 @@ import { type HandZone, Pile, cardsRevealed, highlights, particlesOf, toastsOf }
 /** How long a deal waits for its cards' art, at most. */
 const ART_WAIT = 10_000;
 import type { ParticleDoc } from '../project/particles.js';
+import type { ChipsDoc } from '../project/chips.js';
+import type { ClipDoc } from '../project/animations.js';
+import { chipsApi } from './chips-api.js';
 import { type GameEvent, type StatDoc, across, measure, showStat } from '../project/stats.js';
 import { type GameRecord, MAX_EVENTS, type RecordStore } from './records.js';
 import {
@@ -58,6 +61,10 @@ export interface GameHost {
   options?: OptionsHost;
   /** The project's particle effects: what burst() lets out. */
   particles?: readonly ParticleDoc[];
+  /** The project's chips: what chips.stack() puts on the table. None, the casino set. */
+  chips?: ChipsDoc;
+  /** The project's animations: what animate() and fidget() play. */
+  animations?: readonly ClipDoc[];
   /** Where every game's events are kept, and the statistics declared over them. None: nothing recorded. */
   records?: { store: RecordStore; stats: readonly StatDoc[]; project: string };
 }
@@ -664,7 +671,9 @@ export function startGame(scene: SceneDoc, host: GameHost, seed = Math.floor(Mat
   }
 
   // #region The script API: every name a script can use
+  const pieceKit = chipsApi(board, { chips: host.chips, animations: host.animations }, (level, text) => host.log(level, text), () => random());
   const api: Record<string, unknown> = {
+    ...pieceKit.api,
     game: undefined, // set below, once the game exists
     table, board, zones, state, seats,
     SUITS, RANKS,
@@ -1389,6 +1398,7 @@ export function startGame(scene: SceneDoc, host: GameHost, seed = Math.floor(Mat
       const loud = hush();
       await table.run(async () => {
         table.clear();
+        pieceKit.reset();
         hiddenCards.clear();
         for (const key of Object.keys(state)) delete state[key];
         for (const live of lives) live.reset();
@@ -1441,6 +1451,7 @@ export function startGame(scene: SceneDoc, host: GameHost, seed = Math.floor(Mat
       offHistory();
       history.destroy();
       table.destroy();
+      pieceKit.destroy();
       paints.destroy();
       clearInterval(poll);
       hud?.destroy();

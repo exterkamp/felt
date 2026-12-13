@@ -5,6 +5,7 @@ import { compileScene, describeProblem, ruleBody } from './compile';
 import { autoLayout, flowGraph, link, mayGo, scriptCall, unlink } from './flow';
 import { definedHooks } from './hooks';
 import { blackjack, crazyEights, klondike } from './examples';
+import { chipTricks } from './example-chip-tricks';
 import { ACCEPTS_PRESETS, CANTAKE_PRESETS } from './presets';
 import {
   ALL_RANKS, ALL_SUITS, DECK_PRESETS, type SceneDoc, nameProblem, newDeck, newProject, pageNameProblem, projectProblems, readProject, removeReferences, sceneDeck,
@@ -301,7 +302,7 @@ describe('object scripts', () => {
   });
 
   it('runs in both examples', () => {
-    for (const p of [klondike(), crazyEights(), blackjack()]) {
+    for (const p of [klondike(), crazyEights(), blackjack(), chipTricks()]) {
       const compiled = compileScene(p.scenes[0]);
       expect(compiled.ok, p.name).toBe(true);
     }

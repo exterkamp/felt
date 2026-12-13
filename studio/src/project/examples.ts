@@ -4,6 +4,7 @@ import {
   styleKindOf, type OptionDoc,
 } from './project.js';
 import { newChips } from './chips.js';
+import { chipTricks } from './example-chip-tricks.js';
 import { type ExtraDoc, type FaceDoc, type RankDoc, faceKey, newFace } from './deck.js';
 import { PARTICLE_PRESETS, particleFrom } from './particles.js';
 import type { StatDoc } from './stats.js';
@@ -1899,5 +1900,9 @@ export const EXAMPLES: { id: string; name: string; blurb: string; make: () => Pr
   {
     id: 'hot-streak', name: 'Hot Streak',
     blurb: 'Press your luck on a deck of numbers - as many 12s as twelve - against two computers that count the deck. Flip or stay; a repeat busts.', make: hotStreak,
+  },
+  {
+    id: 'chip-tricks', name: 'Chip Tricks',
+    blurb: 'Canned animations: three players fidget with their chips while they wait, and buttons play helix, juggle, edge spin and more on yours.', make: chipTricks,
   },
 ];

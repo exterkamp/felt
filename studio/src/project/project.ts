@@ -552,7 +552,7 @@ export const RESERVED_NAMES = new Set([
   'move', 'flip', 'say', 'log', 'wait', 'random', 'firstAccepting', 'canMove', 'follows', 'inSequence', 'seats',
   'whoseTurn', 'nextTurn', 'turns', 'win', 'SUITS', 'RANKS', 'cards', 'zone', 'from', 'index', 'top', 'spawn', 'destroy',
   'decks', 'deckOf', 'self', 'showPage', 'hidePage', 'goto', 'pages', 'onShow', 'onHide', 'float', 'banner', 'glow',
-  'burst', 'options', 'setOption', 'onOption', 'record', 'stats', 'allTime', 'onEvent', 'lose', 'onLose',
+  'burst', 'options', 'setOption', 'onOption', 'record', 'stats', 'allTime', 'onEvent', 'lose', 'onLose', 'chips', 'animate', 'fidget',
   'setup', 'onTap', 'onMove', 'isWon', 'onWin', 'onTurn', 'onTurnEnd', 'onRound', 'onPhase', 'aiTurn', 'onPress', 'onEnter', 'onLeave', 'onEmpty',
   // JavaScript
   'break', 'case', 'catch', 'class', 'const', 'continue', 'debugger', 'default', 'delete', 'do', 'else', 'export',

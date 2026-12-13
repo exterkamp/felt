@@ -53,3 +53,21 @@ describe('animations', () => {
     expect(back.animations).toEqual(p.animations);
   });
 });
+
+describe('the Chip Tricks example', () => {
+  it('is a project with no problems, every clip ending at rest, every trick its script names there', async () => {
+    const { chipTricks } = await import('./example-chip-tricks');
+    const { projectProblems } = await import('./project');
+    const p = chipTricks();
+    expect(projectProblems(p)).toEqual([]);
+    for (const c of p.animations) for (const t of c.tracks) expect(popsAtEnd(t), `${c.name} ${t.part} ${t.channel}`).toBe(false);
+    const names = new Set(p.animations.map((c) => c.name));
+    const scene = p.scenes[0];
+    const named = [
+      ...scene.buttons.flatMap((b) => [...b.script.matchAll(/[tT]rick\('([a-zA-Z]+)'\)/g)].map((m) => m[1])),
+      ...[...scene.script.matchAll(/tricks: \[([^\]]*)\]/g)].flatMap((m) => [...m[1].matchAll(/'([a-zA-Z]+)'/g)].map((x) => x[1])),
+    ];
+    expect(named.length).toBeGreaterThan(20);
+    for (const n of named) expect(names.has(n), n).toBe(true);
+  });
+});

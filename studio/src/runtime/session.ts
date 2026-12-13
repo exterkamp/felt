@@ -137,6 +137,8 @@ export class Session {
       tutorial: (id) => queueMicrotask(() => this.tutorial(id)),
       options: this.playerOptions,
       particles: this.project.particles,
+      chips: this.project.chips,
+      animations: this.project.animations,
       records: this.options.records ? { store: this.options.records, stats: this.project.stats, project: this.project.id } : undefined,
     }, undefined, this.project.pages, this.project.scenes, compiled, this.project.theme);
     if (!started.ok) return started.problems;

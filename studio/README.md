@@ -518,6 +518,17 @@ chips of a stack, top first) or `cards` (a row, left to right).
   animator); **Idle** plays every clip of the subject at random, with pauses
   (`idle`), as a waiting player would.
 
+Games play them by script. `chips.stack('bank', { x, y, value: 500 })` puts a
+stack of the project's chips on the felt (draggable, flickable, throwable;
+`chips.move`, `chips.pay`, `chips.knock`, `chips.squareUp`);
+`animate(target, 'helix', { mirror })` plays a clip on a stack (its top chips
+are the parts), a chip, a zone (its cards) or a card; and
+`fidget(target, ['twirl', 'flip'], { gap })` plays clips at random with pauses
+until its handle is `stop()`ped - the computer players waiting their turn.
+Chips are not undone, and a new game clears them (`src/runtime/chips-api.ts`).
+The **Chip Tricks** example shows it all off: three players fidgeting, and a
+button for every trick on your own stack and on a row of cards.
+
 ## Tutorials
 
 A scene's **Tutorials** tab holds walkthroughs that teach the rules one step
