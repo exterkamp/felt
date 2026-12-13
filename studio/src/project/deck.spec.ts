@@ -1,7 +1,8 @@
 import { describe, expect, it } from 'vitest';
 import { deckCards, deckFaces, deckProblems, faceKey, faceLabel, jokerExtras, newFace, rankValueIn, suitColor } from './deck';
 import { type DeckDoc, newDeck, readProject, sceneDeck } from './project';
-import { klondike } from './examples';
+import { klondike, prism } from './examples';
+import { compileScene } from './compile';
 import { cardHelpers as helpers } from '../runtime/helpers';
 
 /** The helpers take the engine's cards; a deck's cards are those with any suit. */
@@ -158,7 +159,41 @@ describe('tutorial cards of any deck', () => {
   it('reads and writes rank|suit', () => {
     expect(parseCard('Joker|red+')).toMatchObject({ rank: 'Joker', suit: 'red', faceUp: true });
     expect(parseCard('Wild|')).toMatchObject({ rank: 'Wild', suit: '' });
+    expect(parseCard('+2|violet-')).toMatchObject({ rank: '+2', suit: 'violet', faceUp: false });
     expect(cardText({ rank: 'C', suit: 'stars' })).toBe('C|stars');
     expect(cardText({ rank: 'Q', suit: 'spades' })).toBe('Q♠');
+  });
+});
+
+describe('Prism: a deck all its own', () => {
+  const project = prism();
+  const scene = project.scenes[0];
+  const d = scene.decks[0];
+
+  it('is 108 cards: four colours of one 0 and two each of 1-9, Skip, Turn and +2, and four Wild and four +4', () => {
+    const cards = deckCards(d);
+    expect(cards).toHaveLength(108);
+    expect(deckProblems(d)).toEqual([]);
+    expect(cards.filter((c) => c.suit === 'coral')).toHaveLength(25);
+    expect(cards.filter((c) => c.suit === 'coral' && c.rank === '0')).toHaveLength(1);
+    expect(cards.filter((c) => c.rank === 'Wild')).toHaveLength(4);
+    expect(cards.filter((c) => c.rank === '+4')).toHaveLength(4);
+    expect(cards.filter((c) => c.rank === 'Skip')).toHaveLength(8);
+    // Numbers by their face, actions above them.
+    expect(cards.find((c) => c.rank === '0')!.value).toBe(0);
+    expect(cards.find((c) => c.rank === 'Turn')!.value).toBe(20);
+    expect(new Set(cards.map((c) => c.id)).size).toBe(108);
+  });
+
+  it('draws every card its own way, and survives a save', () => {
+    const style = deckStyle(d);
+    expect(Object.keys(style.faceArt ?? {})).toHaveLength(4 * 13 + 2);
+    expect(style.backArt?.startsWith('data:image/svg+xml,')).toBe(true);
+    expect(style.suitArt?.['violet']).toBe('text:◆');
+    expect(readProject(JSON.parse(JSON.stringify(project))).scenes[0].decks[0]).toEqual(d);
+  });
+
+  it('compiles', () => {
+    expect(compileScene(scene, project.pages).ok).toBe(true);
   });
 });

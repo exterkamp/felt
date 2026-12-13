@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { crazyEights, klondike } from '../project/examples';
+import { crazyEights, klondike, prism } from '../project/examples';
 import { compileScene } from '../project/compile';
 import { type Layout, arrange, cardText, parseCard, parseCards, readTutorial, tutorialProblems } from '../project/tutorial';
 import { readProject } from '../project/project';
@@ -64,7 +64,7 @@ describe('arranging the deal', () => {
 });
 
 describe('the examples\' tutorials', () => {
-  for (const make of [klondike, crazyEights]) {
+  for (const make of [klondike, crazyEights, prism]) {
     const project = make();
     const scene = project.scenes[0];
     it(`${project.name}: name only what is there, compile, and read back as they were`, () => {

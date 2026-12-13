@@ -1311,6 +1311,44 @@ check(again.cards === 312 && again.spawned === 312, `redo spawns them again, by 
 check(await evaluate(`__editor.store.lines().every((l) => l.level !== 'error')`), 'no script errors');
 await clickText('Stop', '.toolbar button');
 
+// --- a deck all its own: Prism -------------------------------------------------
+console.log('\nPrism: a deck of its own - colours, actions, wilds');
+await sleep(600);
+await send('Page.navigate', { url: `${host}/` });
+await until(`!!document.querySelector('app-menu-page h1')`);
+await clickText('Card Games', 'button.cat');
+await until(`[...document.querySelectorAll('.tile-name')].some((t) => t.textContent.trim() === 'Prism')`, 3000);
+await evaluate(`[...document.querySelectorAll('.tile')].find((t) => t.querySelector('.tile-name')?.textContent.trim() === 'Prism').click()`);
+await sleep(200);
+await clickText('Make a Copy');
+check(await until(`__editor?.store.project()?.name === 'Prism' && !!__editor.viewport()?.board`, 8000), 'Prism opens in the editor');
+await evaluate(`__editor.store.select({ kind: 'deck', id: 'prism' })`);
+check(await until(`document.querySelector('app-deck-details .type')?.textContent.includes('108 cards') && !document.querySelector('app-deck-cards .problems')`, 3000),
+  'its deck is 108 cards of its own - four colours, Skip, Turn, +2, Wild and +4 - with no problems');
+check(await evaluate(`[...document.querySelectorAll('app-deck-details .tog.suit.on')].map((b) => b.textContent.trim()).join('') === '●▲■◆'`), 'four suits of its own, each a shape: ● ▲ ■ ◆');
+await sleep(1500);
+await shot('15-prism-deck');
+await clickText('Play', '.toolbar button');
+const pg = `__editor.viewport().session().game`;
+check(await until(`${pg}?.turn?.id === 'you' && ${pg}.table.zone('mine').cards.length === 7 && ${pg}.table.zone('discard').cards.length === 1 && !!${pg}.state.colour`, 15000),
+  'played: seven each, one turned up, and your turn');
+const firstUp = await evaluate(`(() => { const c = ${pg}.table.zone('discard').cards[0].card; return { rank: c.rank, suit: c.suit, value: c.value, colour: ${pg}.state.colour }; })()`);
+check(firstUp.suit !== '' && firstUp.value <= 9 && firstUp.colour === firstUp.suit, `the first card turned up is a number, and sets the colour (${JSON.stringify(firstUp)})`);
+// A card you can play goes on; the computers answer; the turn comes back to you.
+const played = await evaluate(`(async () => { const g = ${pg}; const mine = g.table.zone('mine'); const d = g.table.zone('discard');
+  const c = mine.cards.find((x) => d.accepts([x], mine) && x.card.suit !== '');
+  if (!c) return 'none';
+  await g.table.move([c], d, { by: 'drag' });
+  return c.card.rank + '|' + c.card.suit; })()`);
+if (played !== 'none') {
+  check(await until(`${pg}.turn?.id !== 'you' || ${pg}.table.zone('mine').cards.length === 6`, 5000), `a card played on the pile (${played}) passes the turn`);
+  check(await until(`(${pg}.turn?.id === 'you' && !${pg}.thinking) || ${pg}.won || ${pg}.lost`, 20000), 'the computers play and it comes back round to you');
+}
+await sleep(800);
+await shot('15b-prism-play');
+check(await evaluate(`__editor.store.lines().every((l) => l.level !== 'error')`), 'no script errors');
+await clickText('Stop', '.toolbar button');
+
 // --- a phone ------------------------------------------------------------------
 console.log('\non a phone');
 await viewport(412, 915, true);

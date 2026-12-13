@@ -103,7 +103,7 @@ export interface CardSpec { rank: string; suit: string; faceUp?: boolean; text: 
 /** One card, `K♠`, `10h-`, `qd+`; or why it is not one. */
 export function parseCard(text: string): CardSpec | string {
   // Any card at all, a deck's own included, as its rank and suit: Joker|red, C|stars, Wild| for no suit.
-  const any = /^([^|\s+]+)\|([^|\s+-]*)([+-]?)$/.exec(text.trim());
+  const any = /^([^|\s]+)\|([^|\s+-]*)([+-]?)$/.exec(text.trim());
   if (any) return { rank: any[1], suit: any[2], faceUp: any[3] === '+' ? true : any[3] === '-' ? false : undefined, text: text.trim() };
   const m = /^(10|[2-9]|[ajqkt])([shdc♠♥♦♣])([+-]?)$/i.exec(text.trim().replace('️', ''));
   if (!m) return `"${text}" is not a card - write it as a rank and a suit: K♠, 10H, qd - or any card as rank|suit: Joker|red.`;

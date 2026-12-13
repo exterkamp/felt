@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { crazyEights, goFish, klondike } from '../project/examples';
+import { crazyEights, goFish, klondike, prism } from '../project/examples';
 import type { SceneDoc } from '../project/project';
 import { type ReachRoute, analyzeReach } from './reach';
 
@@ -81,6 +81,16 @@ describe('reach: Crazy Eights', () => {
 
   it("the computers' hands and the piles are sealed: nothing is picked up from them by hand", () => {
     for (const z of ['westHand', 'eastHand', 'stock', 'discard']) expect(c.sealed[z]).toBeTruthy();
+  });
+});
+
+describe('reach: Prism', () => {
+  const p = reach(prism().scenes[0]);
+
+  it("your hand reaches the discard only - a deck of its own, worked out the same", () => {
+    const d = p.get('mine', 'discard');
+    expect(d.verdict).toBe('possible');
+    for (const to of ['westHand', 'eastHand', 'stock']) expect(p.get('mine', to).verdict).toBe('never');
   });
 });
 

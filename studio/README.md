@@ -2,8 +2,9 @@
 
 Make a card game in the browser, on felt: lay out the table, script its
 rules, play it, and keep it as one project file. Klondike (solitaire),
-Crazy Eights (you against two computers), Go Fish and Blackjack (a two-colour shoe,
-spawned fresh) ship as examples made entirely in the studio.
+Crazy Eights (you against two computers), Go Fish, Blackjack (a two-colour shoe,
+spawned fresh) and Prism (a shedding game on a deck all its own: four colours,
+Skip, Turn, +2 and wilds) ship as examples made entirely in the studio.
 
 An Angular 22 app (Material 3, NgRx SignalStore, zoneless) in its own
 workspace here, compiling the engine straight from `../src` (tsconfig `paths`)
@@ -422,6 +423,17 @@ engine it is `CardStyle.faceArt` (by `suit|rank`: `{ kind: 'joker' }`,
 `{ image, fit, title, index, ink }`), `CardStyle.backArt`, and `suitArt`
 taking a URL or `'text:★'` beside the package's file names. A tutorial names
 any card as `rank|suit`: `Joker|red`, `C|stars`, `Wild|`.
+
+**Prism** (Card Games templates) is the example: its deck is nothing but its
+own - suits `coral ●`, `amber ▲`, `teal ■`, `violet ◆` (a shape each, not
+only a colour), ranks `0` and `1` beside the 2-9, `Skip`, `Turn` and `+2`,
+one 0 and two of the rest in each colour, and four each of `Wild` and `+4`
+as extras: 108. Every face is drawn as words (the number, big, in its
+colour), the wilds over a picture, and the back is a picture too - SVG data:
+URLs in the project. The rules are Crazy Eights' shape - match colour or
+number, draw and play or Pass - with a +2 or +4 drawing the next player's
+cards before passing over them, and a Last card! button: down to two on
+your turn, press it before you play, or draw two when you get down to one.
 
 ## Tutorials
 

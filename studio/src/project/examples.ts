@@ -1,8 +1,9 @@
 import {
   newBuild,
-  EMPTY_SCENE, type LabelDoc, PROJECT_FORMAT, type PageDoc, type ProjectDoc, type SceneDoc, type WidgetDoc, type ZoneDoc, newDeck, newId, newLabel, newZone,
+  type DeckDoc, EMPTY_SCENE, type LabelDoc, PROJECT_FORMAT, type PageDoc, type ProjectDoc, type SceneDoc, type WidgetDoc, type ZoneDoc, newDeck, newId, newLabel, newZone,
   styleKindOf, type OptionDoc,
 } from './project.js';
+import { type FaceDoc, type RankDoc, faceKey, newFace } from './deck.js';
 import { PARTICLE_PRESETS, particleFrom } from './particles.js';
 import type { StatDoc } from './stats.js';
 import { type SpotDoc, type StepDoc, type TutorialDoc, newStep } from './tutorial.js';
@@ -1040,6 +1041,416 @@ export function goFish(): ProjectDoc {
   };
 }
 
+// #region Prism: a shedding game on a deck of its own
+const PRISM_SCRIPT = `// Prism: you against two computers, West and East, with a deck of its own
+// (Outliner › Decks › prism): four colours - coral ●, amber ▲, teal ■,
+// violet ◆ - each 0 to 9, Skip, Turn and +2, and the Wild and +4 that go on
+// anything. Match the top card's colour or its number (or its action). Skip
+// passes over the next player; Turn turns the play round; +2 makes the next
+// player draw two and lose their turn. A Wild names the colour to follow;
+// a +4 names it too, and the next player draws four and loses their turn.
+// Down to two cards on your turn? Press Last card! before you play - forget,
+// and you draw two. First to empty their hand wins.
+//
+// Every card is the deck's: card.suit is its colour ('coral'), '' for the
+// wilds; card.rank is '0'-'9', 'Skip', 'Turn', '+2', 'Wild' or '+4'.
+//
+// This is the scene's script: the deal and what everything shares. What a
+// card played does is the discard pile's script; how the computers play is
+// on their seats.
+
+const COLOURS = ['coral', 'amber', 'teal', 'violet'];
+const MARK = { coral: '●', amber: '▲', teal: '■', violet: '◆' };
+const face = (c) => c.card ?? c;
+const handOf = (seat) => seat.zones[0];
+const isWild = (c) => face(c).suit === '';
+/** What a card played has still to do - a +2's cards drawn, the turn passed - for a computer to wait on. */
+let effect = Promise.resolve();
+
+/** May this card go on the discard pile now? (The discard's accepts rule asks this too.) */
+function playable(card) {
+  const c = face(card);
+  const top = discard.topCard;
+  if (state.choosing) return false;
+  if (!top || isWild(c)) return true;
+  return c.suit === state.colour || c.rank === top.rank;
+}
+
+/** Tells the table which colour is wanted, how many cards the computers have, and whether you may call. */
+function show() {
+  const top = discard.topCard;
+  const by = top && !isWild(top) ? \` or \${top.rank}\` : '';
+  colourNow.text = state.colour ? \`Play \${MARK[state.colour]} \${state.colour}\${by}\` : '';
+  colourNow.color = { coral: '#ff8a7a', amber: '#f7c948', teal: '#3cc9bd', violet: '#b48af0' }[state.colour] ?? '#f3e3b0';
+  westCount.text = \`\${west.title} · \${westHand.size}\`;
+  eastCount.text = \`\${east.title} · \${eastHand.size}\`;
+  callLast.visible = whoseTurn() === you && mine.size === 2 && !state.called && !state.choosing;
+}
+
+/** Shows or hides the four colour buttons, after a wild of yours. */
+function choosing(on) {
+  state.choosing = on;
+  for (const b of [pickCoral, pickAmber, pickTeal, pickViolet]) b.visible = on;
+  show();
+}
+
+/** You named a colour (a colour button's onPress): the wild's work goes on. */
+function pickColour(colour) {
+  if (!state.choosing) return;
+  state.colour = colour;
+  choosing(false);
+  effect = passAfter(discard.topCard, discard);
+}
+
+async function drawFor(hand, n = 1) {
+  const drawn = [];
+  for (let i = 0; i < n; i++) {
+    if (!stock.size && discard.size > 1) await move(shuffle(discard.cards.slice(0, -1)), stock, { duration: 200 });
+    if (!stock.top) break;
+    const card = stock.top;
+    drawn.push(card);
+    await move(card, hand, { arc: 10, duration: 220 });
+  }
+  return drawn;
+}
+
+/**
+ * The turn passes after a card is played: Skip past the next player, Turn
+ * the other way round, +2 and +4 the next player drawing and passed over.
+ */
+async function passAfter(card, at) {
+  const c = face(card);
+  if (c.rank === 'Skip') {
+    const skipped = turns.next;
+    float(\`\${skipped.title} skipped!\`, handOf(skipped), 'loss');
+    record('skip', { seat: skipped.id });
+    turns.skip();
+    return;
+  }
+  if (c.rank === 'Turn') {
+    turns.reverse();
+    float(turns.direction === 1 ? 'Turn! ↻' : 'Turn! ↺', at, 'gain');
+    record('turn', { direction: turns.direction });
+    nextTurn();
+    return;
+  }
+  if (c.rank === '+2' || c.rank === '+4') {
+    const victim = turns.next;
+    const n = c.rank === '+2' ? 2 : 4;
+    float(\`\${victim.title} +\${n}\`, handOf(victim), 'loss');
+    record('drawn', { seat: victim.id, count: n });
+    await drawFor(handOf(victim), n);
+    show();
+    turns.skip();
+    return;
+  }
+  nextTurn();
+}
+
+/** What the discard's onEnter starts: the colour set, a wild's colour asked for, and the turn passed. */
+function played(card, from, to) {
+  effect = (async () => {
+    const c = face(card);
+    const seat = from.owner;
+    if (!isWild(c)) state.colour = c.suit;
+    if (mine.empty) return; // isWon() sees it
+    if (from.empty) { lose(\`\${seat.title} went out first. Better luck next time!\`); return; }
+    // One card left: called, or caught.
+    if (from.size === 1) {
+      if (seat === you && !state.called) {
+        float('Forgot to call! +2', mine, 'loss');
+        record('caught', {});
+        await drawFor(mine, 2);
+      } else {
+        float('Last card!', from, 'gain');
+      }
+    }
+    if (isWild(c)) {
+      float(c.rank === '+4' ? 'Wild +4!' : 'Wild!', to, 'gain');
+      if (seat === you) {
+        choosing(true);
+        say('A wild! Pick the colour to follow.');
+        return;
+      }
+      state.colour = favouriteColour(from);
+      float(\`\${MARK[state.colour]} \${state.colour}\`, to, 'gain');
+    }
+    show();
+    await passAfter(c, to);
+  })();
+  return effect;
+}
+
+/** Resolves when the last card played has done all it does. */
+function settled() {
+  return effect;
+}
+
+function favouriteColour(hand) {
+  const count = {};
+  for (const c of hand.cards) if (!isWild(c)) count[face(c).suit] = (count[face(c).suit] ?? 0) + 1;
+  return Object.keys(count).sort((a, b) => count[b] - count[a])[0] ?? COLOURS[0];
+}
+
+async function setup() {
+  choosing(false);
+  state.called = false;
+  let n = 0;
+  const landed = [];
+  for (let i = 0; i < 7; i++) {
+    for (const hand of [mine, westHand, eastHand]) landed.push(move(stock.top, hand, { delay: n++ * 40, duration: 260 }));
+  }
+  await Promise.all(landed);
+  // Turn up the first discard: a number, not an action or a wild.
+  const first = [...stock.cards].reverse().find((c) => rank(c) <= 9 && !isWild(c));
+  await move(first, discard, { arc: 12 });
+  state.colour = face(first).suit;
+  show();
+}
+
+function onTurn(seat) {
+  draw.text = 'Draw';
+  draw.enabled = seat === you;
+  if (seat === you) state.called = false;
+  show();
+}
+
+/** Drawn a card you could play: the Draw button is Pass. */
+function onPhase(phase, seat) {
+  if (seat === you && phase === 'drew') {
+    say('You drew one you can play: play it, or Pass.');
+    draw.text = 'Pass';
+    draw.enabled = true;
+  }
+}
+
+/** Draw (or, having drawn a card you could play, Pass) - from the Draw button or the stock. */
+async function drawForYou() {
+  if (whoseTurn() !== you || state.choosing) return;
+  if (turns.phase === 'drew') { nextTurn(); return; }
+  draw.enabled = false;
+  const [card] = await drawFor(mine);
+  show();
+  if (card && playable(card)) turns.nextPhase();
+  else nextTurn();
+}
+
+/** You call it: Last card! */
+function callIt() {
+  if (whoseTurn() !== you || mine.size !== 2) return;
+  state.called = true;
+  float('Last card!', mine, 'gain');
+  record('called', {});
+  show();
+}
+
+function onMove() {
+  show();
+}
+
+function isWon() {
+  return mine.empty;
+}
+
+function onWin() {
+  if (mine.empty) say('You went out first!');
+}
+`;
+
+const PRISM_DISCARD_SCRIPT = `// The discard pile: a card landing here is played - its colour to follow,
+// its action done, the turn passed (the scene's played()).
+function onEnter({ cards, from, to }) {
+  return played(cards[0], from, to);
+}
+`;
+
+const PRISM_STOCK_SCRIPT = `// Tapping the stock draws, the same as the Draw button.
+function onTap() {
+  drawForYou();
+  return true;
+}
+`;
+
+const PRISM_COMPUTER_SCRIPT = `// A computer's brain - West's and East's alike. Hit the next player hardest
+// when they are nearly out (+2, Skip); else follow with a number of the
+// colour; else an action; a wild only when nothing else goes. Can't go?
+// Draw one - and play it, if it can.
+function onTurn() {
+  say(\`\${self.title} is thinking…\`);
+}
+
+async function aiTurn() {
+  const hand = handOf(self);
+  const can = hand.cards.filter(playable);
+  const plain = can.filter((c) => !isWild(c));
+  const action = plain.filter((c) => rank(c) > 9);
+  const number = plain.filter((c) => rank(c) <= 9).sort((a, b) => rank(b) - rank(a));
+  const nextIsLow = handOf(turns.next).size <= 2;
+  let card = (nextIsLow ? action[0] : undefined) ?? number[0] ?? action[0] ?? can.find(isWild);
+  if (!card) {
+    [card] = await drawFor(hand);
+    await wait(300);
+    if (!card || !playable(card)) { say(\`\${self.title} drew a card.\`); nextTurn(); return; }
+  }
+  await move(card, discard, { arc: 16, duration: 320 });
+  // The discard's onEnter plays it: wait till it has done everything.
+  await settled();
+}
+`;
+
+/** The colours, as the deck draws and names them. */
+const PRISM_COLOURS = [
+  { id: 'coral', symbol: '●', ink: '#e8503f', button: '#ffb3a8' },
+  { id: 'amber', symbol: '▲', ink: '#e09a00', button: '#ffe08a' },
+  { id: 'teal', symbol: '■', ink: '#0f9488', button: '#9fe3dc' },
+  { id: 'violet', symbol: '◆', ink: '#7b45c9', button: '#d4bdf5' },
+];
+
+const svgUrl = (svg: string) => `data:image/svg+xml,${encodeURIComponent(svg)}`;
+
+/** The back: a prism, the four colours fanned out of it, on night blue. */
+const PRISM_BACK = svgUrl(`<svg xmlns="http://www.w3.org/2000/svg" width="250" height="350" viewBox="0 0 250 350">
+<rect width="250" height="350" fill="#1b1430"/>
+<rect x="12" y="12" width="226" height="326" rx="14" fill="none" stroke="#f3e3b0" stroke-width="4"/>
+<g transform="translate(125 175)">
+<path d="M-90 -20 L-18 -6" stroke="#f3e3b0" stroke-width="7" stroke-linecap="round"/>
+<path d="M14 -10 L100 -64 L100 -30 Z" fill="#e8503f"/>
+<path d="M16 -4 L100 -24 L100 6 Z" fill="#e09a00"/>
+<path d="M16 2 L100 12 L100 42 Z" fill="#0f9488"/>
+<path d="M14 8 L100 48 L100 82 Z" fill="#7b45c9"/>
+<path d="M0 -58 L50 34 L-50 34 Z" fill="#2c2350" stroke="#f3e3b0" stroke-width="5" stroke-linejoin="round"/>
+</g>
+</svg>`);
+
+/** A wild's face: the four colours turning round a ring. */
+const PRISM_WILD = svgUrl(`<svg xmlns="http://www.w3.org/2000/svg" width="250" height="350" viewBox="0 0 250 350">
+<rect width="250" height="350" fill="#1b1430"/>
+<g transform="translate(125 175) rotate(-20)">
+<path d="M0 0 L0 -110 A80 110 0 0 1 80 0 Z" fill="#e8503f"/>
+<path d="M0 0 L80 0 A80 110 0 0 1 0 110 Z" fill="#e09a00"/>
+<path d="M0 0 L0 110 A80 110 0 0 1 -80 0 Z" fill="#0f9488"/>
+<path d="M0 0 L-80 0 A80 110 0 0 1 0 -110 Z" fill="#7b45c9"/>
+<ellipse rx="80" ry="110" fill="none" stroke="#fdfaf2" stroke-width="6"/>
+</g>
+</svg>`);
+
+/** Prism's deck: four colours of 0-9, Skip, Turn and +2 (one 0, two of the rest), and four each of Wild and +4: 108. */
+function prismDeck(): DeckDoc {
+  const ranks: RankDoc[] = [
+    { id: '0', value: 0 }, { id: '1', value: 1 },
+    { id: 'Skip', value: 20 }, { id: 'Turn', value: 20 }, { id: '+2', value: 20 },
+  ];
+  const numbers = ['0', '1', '2', '3', '4', '5', '6', '7', '8', '9'];
+  const actions = [{ rank: 'Skip', title: 'SKIP', index: 'S' }, { rank: 'Turn', title: 'TURN', index: 'T' }, { rank: '+2', title: '+2', index: '+2' }];
+  const counts: Record<string, number> = {};
+  const faces: Record<string, FaceDoc> = {};
+  for (const c of PRISM_COLOURS) {
+    for (const r of [...numbers, ...actions.map((a) => a.rank)]) if (r !== '0') counts[faceKey(c.id, r)] = 2;
+    // A number big in the middle, its colour's shape in the corner; an action's word across it.
+    for (const r of numbers) faces[faceKey(c.id, r)] = { ...newFace('words'), title: r, fit: 'art' };
+    for (const a of actions) faces[faceKey(c.id, a.rank)] = { ...newFace('words'), title: a.title, index: a.index, fit: 'art' };
+  }
+  counts[faceKey('', 'Wild')] = 4;
+  counts[faceKey('', '+4')] = 4;
+  faces[faceKey('', 'Wild')] = { ...newFace('picture'), image: PRISM_WILD, fit: 'art', title: 'WILD', index: 'W', ink: '#1b1430' };
+  faces[faceKey('', '+4')] = { ...newFace('picture'), image: PRISM_WILD, fit: 'art', title: '+4', index: '+4', ink: '#1b1430' };
+  return {
+    ...newDeck(), id: 'prism', startsIn: 'stock', theme: 'casino', back: '#1b1430', backImage: PRISM_BACK, faceStyle: 'standard', paper: '#fdfaf2',
+    suits: PRISM_COLOURS.map((c) => c.id), ranks: ['2', '3', '4', '5', '6', '7', '8', '9', ...ranks.map((r) => r.id)],
+    customSuits: PRISM_COLOURS.map((c) => ({ id: c.id, symbol: c.symbol, image: '', color: 'none' as const, ink: c.ink })),
+    customRanks: ranks,
+    extras: [{ rank: 'Wild', suit: '', color: 'none', value: 50 }, { rank: '+4', suit: '', color: 'none', value: 50 }],
+    counts, faces,
+  };
+}
+
+/** Prism, you against two computers: a deck all its own - colours, actions, wilds - and a Last card! to call. */
+export function prism(): ProjectDoc {
+  const now = Date.now();
+  const pick = (c: typeof PRISM_COLOURS[number], x: number) => ({
+    id: newId('b'), name: `pick${c.id[0].toUpperCase()}${c.id.slice(1)}`, text: `${c.symbol} ${c.id[0].toUpperCase()}${c.id.slice(1)}`, x, y: 470, width: 84, height: 34, color: c.button,
+    script: `function onPress() {\n  pickColour('${c.id}');\n}\n`,
+  });
+  const computerHand = (id: string, owner: string, x: number, rotation: number) => zone({ id, kind: 'hand', x, y: 330, facing: 'up', drag: 'none', rotation,
+    step: 7, maxSpread: 48, radius: 320, owner, hidden: true });
+  const scene: SceneDoc = {
+    id: newId('s'),
+    name: 'Table',
+    board: { width: 480, height: 720, background: '#2a1f45' },
+    zones: [
+      computerHand('westHand', 'west', 36, 90),
+      computerHand('eastHand', 'east', 444, -90),
+      zone({ id: 'stock', kind: 'pile', x: 180, y: 330, facing: 'down', drag: 'none', label: 'Draw', script: PRISM_STOCK_SCRIPT }),
+      zone({ id: 'discard', kind: 'pile', x: 300, y: 330, facing: 'up', drag: 'none', accepts: 'cards.length === 1 && playable(cards[0])', script: PRISM_DISCARD_SCRIPT }),
+      zone({ id: 'mine', kind: 'hand', x: 240, y: 640, facing: 'up', drag: 'any', step: 8, maxSpread: 80, radius: 320, owner: 'you' }),
+    ],
+    labels: [
+      mark({ kind: 'shape', shape: 'ellipse', x: 240, y: 330, width: 300, height: 170, stroke: 2, color: '#4a3a75' }),
+      mark({ name: 'westCount', x: 52, y: 128, text: 'West', size: 12, color: '#f7c948' }),
+      mark({ name: 'eastCount', x: 428, y: 128, text: 'East', size: 12, color: '#3cc9bd' }),
+      mark({ name: 'colourNow', x: 240, y: 410, text: '', size: 14, color: '#f3e3b0' }),
+      mark({ x: 240, y: 232, text: 'PRISM', size: 15, color: '#5d4b91', spacing: 0.35 }),
+    ],
+    hudLayout: 'around' as const,
+    wonPage: '',
+    firstSeat: 'you',
+    phases: ['play', 'drew'],
+    viewer: 'you',
+    links: [],
+    mirror: { option: '', value: '' },
+    hud: [
+      widget({ name: 'stockLeft', kind: 'stat', style: 'stat', accent: '#b48af0', dock: 'top-left', text: 'Stock', value: '{stock.size}' }),
+      widget({ name: 'roundNow', kind: 'stat', style: 'stat', accent: '#f3e3b0', dock: 'top-left', text: 'Round', value: '{turns.round}' }),
+      widget({ name: 'turnNow', kind: 'text', style: 'note', dock: 'top-right', text: '{turns.direction === 1 ? \'↻\' : \'↺\'} {whoseTurn()?.title ?? \'\'}' }),
+    ],
+    buttons: [
+      {
+        id: newId('b'), name: 'draw', text: 'Draw', x: 190, y: 525, width: 96, height: 32, color: '#cfead0',
+        script: '// Draw a card - or, once you have drawn one you could play, Pass.\nfunction onPress() {\n  drawForYou();\n}\n',
+      },
+      {
+        id: newId('b'), name: 'callLast', text: 'Last card!', x: 300, y: 525, width: 110, height: 32, color: '#ffd166',
+        script: '// Down to two on your turn: call it before you play, or draw two.\nfunction onPress() {\n  callIt();\n}\n',
+      },
+      ...PRISM_COLOURS.map((c, i) => pick(c, 90 + i * 100)),
+    ],
+    seats: [
+      { id: 'you', title: 'You', kind: 'human', color: '#f3e3b0', script: "function onTurn() {\n  say('Your turn: drag a card onto the pile, or Draw.');\n}\n" },
+      { id: 'west', title: 'West', kind: 'ai', color: '#f7c948', script: PRISM_COMPUTER_SCRIPT },
+      { id: 'east', title: 'East', kind: 'ai', color: '#3cc9bd', script: PRISM_COMPUTER_SCRIPT },
+    ],
+    decks: [prismDeck()],
+    tutorials: [{
+      id: newId('tu'), name: 'howToPlay', title: 'How to play Prism', seed: 3,
+      arrange: [
+        { zone: 'discard', index: 0, cards: '5|teal' },
+        { zone: 'mine', index: 0, cards: '5|coral 2|teal Skip|amber +2|violet Wild| 8|amber 0|violet' },
+      ],
+      steps: [
+        // The deal set the colour from the card it turned up; the tutorial put another there.
+        step({ title: 'Prism', text: 'Be the first to play every card in your hand.', script: 'state.colour = discard.topCard.suit;\nshow();' }),
+        step({ title: 'Follow the pile', text: 'Play onto the pile a card of its colour - or of its number.', spots: [lit.zone('discard')] }),
+        step({ title: 'Match the number', text: 'Your coral 5 matches the teal 5 - and then coral is wanted.', hint: 'Drag the coral 5 onto the pile.',
+          spots: [lit.card('5|coral'), lit.zone('discard')], until: 'move', from: 'mine', to: 'discard', card: '5|coral' }),
+        step({ title: 'Actions', text: 'Skip passes over the next player. Turn turns the play round. +2: the next player draws two, and loses their turn.' }),
+        step({ title: 'Wilds', text: 'A Wild goes on anything, and you name the colour to follow. A +4 does too - and the next player draws four.',
+          spots: [lit.zone('mine')] }),
+        step({ title: 'Can\'t go?', text: 'Draw a card instead. If it plays, play it - or Pass.', spots: [lit.button('draw'), lit.zone('stock')], shape: 'rect' }),
+        step({ title: 'Last card!', text: 'Down to two cards on your turn? Press Last card! before you play - forget, and you draw two. Over to you: a fresh deal is next.' }),
+      ],
+    }],
+    script: PRISM_SCRIPT,
+  };
+  const stats = [
+    stat('skips', 'Players skipped', 'record:skip', 'count'),
+    stat('turnsRound', 'Turns round', 'record:turn', 'count'),
+    stat('caught', 'Forgot to call', 'record:caught', 'count'),
+    stat('called', 'Last cards called', 'record:called', 'count'),
+  ];
+  return { format: PROJECT_FORMAT, id: newId('p'), name: 'Prism', created: now, updated: now, start: scene.id, scenes: [scene], pages: [], startPage: '', flow: {}, build: newBuild('Prism'), theme: feltTheme(), options: [], particles: [], stats };
+}
+// #endregion
+
 export const EXAMPLES: { id: string; name: string; blurb: string; make: () => ProjectDoc }[] = [
   { id: 'klondike', name: 'Klondike', blurb: 'Classic solitaire: 13 zones, their rules, and a 60-line script.', make: klondike },
   {
@@ -1053,5 +1464,9 @@ export const EXAMPLES: { id: string; name: string; blurb: string; make: () => Pr
   {
     id: 'blackjack', name: 'Blackjack',
     blurb: 'A six-pack shoe of red and blue decks, spawned fresh when it runs low.', make: blackjack,
+  },
+  {
+    id: 'prism', name: 'Prism',
+    blurb: 'A deck all its own - four colours, Skip, Turn, +2, wilds - against two computers. Call Last card! or draw two.', make: prism,
   },
 ];
