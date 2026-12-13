@@ -175,7 +175,7 @@ describe('the scene model', () => {
     const two = sceneDeck({ ...newDeck(), id: 'shoe', packs: 2 });
     expect(two).toHaveLength(104);
     expect(new Set(two.map((c) => c.id)).size).toBe(104);
-    expect(two[0]).toEqual({ suit: 'spades', rank: 'A', id: 'shoe/spades-A', faceUp: false, deck: 'shoe' });
+    expect(two[0]).toEqual({ suit: 'spades', rank: 'A', id: 'shoe/spades-A', faceUp: false, deck: 'shoe', value: 1, color: 'black' });
     expect(two[52].id).toBe('shoe/spades-A~2');
     expect(sceneDeck({ ...newDeck(), ranks: DECK_PRESETS[1].ranks })).toHaveLength(32);
   });

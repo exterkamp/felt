@@ -27,6 +27,12 @@ nothing at all. It is 21 kB gzipped, with no dependencies.
 
 - **Cards that feel physical.** You can throw, flick, flip, riffle and fan
   them. A dragged card lifts and leans into the pull.
+- **Any deck.** Twelve deck themes, three face layouts, and cards of a
+  game's own: `CardStyle.faceArt` draws any `suit|rank` as the built-in
+  joker, a picture or words; `backArt` puts a picture on the back; and
+  `suitArt` takes a URL or a character (`'text:★'`) for a suit the package
+  has never heard of. Unknown ranks and suits still paint, as their index
+  and one big glyph.
 - **A table to build games on.** Zones own their cards and rules decide what
   can move where. Drag, flick and tap-to-move all ask those rules, and
   `sync` shows a game state that lives anywhere. `routes(table)` lists

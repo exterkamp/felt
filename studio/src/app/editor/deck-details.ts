@@ -3,6 +3,8 @@ import { DECK_THEMES, DECK_THEME_LABELS } from '@exterkamp/felt/core';
 import { ALL_RANKS, ALL_SUITS, DECK_PRESETS, type DeckDoc, deckSize, nameProblem } from '../../project/project';
 import { EditorStore } from './editor.store';
 import { ObjectScript } from './object-script';
+import { DeckCards } from './deck-cards';
+import { dataSize, pickImage } from '../shared/pick-image';
 
 const SUIT_MARKS: Record<string, string> = { spades: '♠', hearts: '♥', diamonds: '♦', clubs: '♣' };
 
@@ -12,7 +14,7 @@ const SUIT_MARKS: Record<string, string> = { spades: '♠', hearts: '♥', diamo
  */
 @Component({
   selector: 'app-deck-details',
-  imports: [ObjectScript],
+  imports: [ObjectScript, DeckCards],
   template: `
     @if (store.deck(); as d) {
       <div class="head">
@@ -38,19 +40,21 @@ const SUIT_MARKS: Record<string, string> = { spades: '♠', hearts: '♥', diamo
           <div class="val"><input id="k-packs" class="ue-input" type="number" min="1" max="8" [value]="d.packs" (change)="packs(d, $event)" /></div>
           <span class="lbl" id="k-ranks">Ranks</span>
           <div class="val toggles" role="group" aria-labelledby="k-ranks">
-            @for (r of ranks; track r) {
+            @for (r of allRanks(); track r) {
               <button type="button" class="tog" [class.on]="d.ranks.includes(r)" [attr.aria-pressed]="d.ranks.includes(r)" (click)="toggle(d, 'ranks', r)">{{ r }}</button>
             }
           </div>
           <span class="lbl" id="k-suits">Suits</span>
           <div class="val toggles" role="group" aria-labelledby="k-suits">
-            @for (x of suits; track x) {
-              <button type="button" class="tog suit" [class.red]="x === 'hearts' || x === 'diamonds'" [class.on]="d.suits.includes(x)"
-                [attr.aria-pressed]="d.suits.includes(x)" [attr.aria-label]="x" (click)="toggle(d, 'suits', x)">{{ marks[x] }}</button>
+            @for (x of allSuits(); track x.id) {
+              <button type="button" class="tog suit" [class.red]="x.color === 'red'" [class.gold]="x.color === 'none'" [class.on]="d.suits.includes(x.id)"
+                [attr.aria-pressed]="d.suits.includes(x.id)" [attr.aria-label]="x.id" [title]="x.id" (click)="toggle(d, 'suits', x.id)">{{ x.glyph }}</button>
             }
           </div>
         </div>
       </details>
+
+      <app-deck-cards [deck]="d" />
 
       <details class="cat" open>
         <summary>Look</summary>
@@ -64,6 +68,30 @@ const SUIT_MARKS: Record<string, string> = { spades: '♠', hearts: '♥', diamo
           <label for="k-back">Back</label>
           <div class="val"><input id="k-back" class="ue-color" type="color" [value]="d.back"
             (input)="store.updateDeck(d.id, { back: $any($event.target).value }, false)" (change)="store.commit()" /></div>
+          <span class="lbl">Back Picture</span>
+          <div class="val">
+            <button class="ue-btn" type="button" (click)="backImage(d)">
+              <span class="material-symbols-outlined" aria-hidden="true">upload</span>{{ d.backImage ? 'Replace…' : 'Choose…' }}</button>
+            @if (d.backImage) {
+              <button class="ue-btn" type="button" (click)="store.updateDeck(d.id, { backImage: '' })">The theme's</button>
+              <span class="hint">{{ bytes(d.backImage) }}</span>
+            } @else { <span class="hint">the theme's pattern</span> }
+          </div>
+          <label for="k-face">Faces</label>
+          <div class="val">
+            <select id="k-face" class="ue-select" (change)="store.updateDeck(d.id, { faceStyle: $any($event.target).value })">
+              @for (f of faceStyles; track f.value) { <option [value]="f.value" [selected]="f.value === d.faceStyle">{{ f.title }}</option> }
+            </select>
+          </div>
+          @for (c of stockColors; track c.key) {
+            <label [for]="'k-' + c.key">{{ c.title }}</label>
+            <div class="val">
+              <input [id]="'k-' + c.key" class="ue-color" type="color" [value]="d[c.key] || c.fallback"
+                (input)="setStock(d, c.key, $any($event.target).value, false)" (change)="store.commit()" />
+              @if (d[c.key]) { <button class="ue-btn" type="button" (click)="setStock(d, c.key, '')">The theme's</button> }
+              @else { <span class="hint">the theme's</span> }
+            </div>
+          }
         </div>
       </details>
 
@@ -109,6 +137,7 @@ const SUIT_MARKS: Record<string, string> = { spades: '♠', hearts: '♥', diamo
       &.on { color: #fff; background: var(--ue-select-2); border-color: var(--ue-select); }
       &.suit { font-size: 13px; }
       &.suit.red.on { color: #ff8a80; }
+      &.suit.gold.on { color: #e8c46a; }
       &:focus-visible { outline: 1px solid var(--ue-accent); }
     }
   `,
@@ -116,12 +145,37 @@ const SUIT_MARKS: Record<string, string> = { spades: '♠', hearts: '♥', diamo
 export class DeckDetails {
   protected readonly store = inject(EditorStore);
   protected readonly presets = DECK_PRESETS;
-  protected readonly ranks = ALL_RANKS;
-  protected readonly suits = ALL_SUITS;
-  protected readonly marks = SUIT_MARKS;
   protected readonly themes = DECK_THEMES;
   protected readonly themeLabels = DECK_THEME_LABELS as Record<string, string>;
   protected readonly problem = signal<string | null>(null);
+  protected readonly faceStyles = [
+    { value: 'mobile', title: 'Mobile - one big pip' }, { value: 'standard', title: 'Standard - a printed card' }, { value: 'jumbo', title: 'Jumbo - big corners' },
+  ];
+  protected readonly stockColors: { key: 'paper' | 'redInk' | 'blackInk'; title: string; fallback: string }[] = [
+    { key: 'paper', title: 'Paper', fallback: '#fdfdfd' }, { key: 'redInk', title: 'Red Ink', fallback: '#cf2436' }, { key: 'blackInk', title: 'Black Ink', fallback: '#1a1a1a' },
+  ];
+  /** The ranks and suits the grid can hold: the standard ones and the deck's own. */
+  protected readonly allRanks = computed(() => [...ALL_RANKS, ...(this.store.deck()?.customRanks.map((r) => r.id) ?? [])]);
+  protected readonly allSuits = computed(() => {
+    const d = this.store.deck();
+    return [
+      ...ALL_SUITS.map((id) => ({ id, glyph: SUIT_MARKS[id], color: id === 'hearts' || id === 'diamonds' ? 'red' : 'black' })),
+      ...(d?.customSuits.map((s) => ({ id: s.id, glyph: s.symbol || s.id.slice(0, 1).toUpperCase(), color: s.color as string })) ?? []),
+    ];
+  });
+
+  protected bytes(url: string): string {
+    return dataSize(url);
+  }
+
+  protected setStock(d: DeckDoc, key: 'paper' | 'redInk' | 'blackInk', value: string, commit = true): void {
+    this.store.updateDeck(d.id, { [key]: value }, commit);
+  }
+
+  protected async backImage(d: DeckDoc): Promise<void> {
+    const image = await pickImage({ width: 500, height: 700 });
+    if (image) this.store.updateDeck(d.id, { backImage: image });
+  }
 
   protected readonly size = computed(() => {
     const d = this.store.deck();
@@ -143,7 +197,10 @@ export class DeckDetails {
 
   protected choosePreset(d: DeckDoc, event: Event): void {
     const chosen = DECK_PRESETS.find((p) => p.key === (event.target as HTMLSelectElement).value);
-    if (chosen) this.store.updateDeck(d.id, { ranks: [...chosen.ranks], suits: [...ALL_SUITS] });
+    // The deck's own ranks and suits that were in stay in.
+    const ownRanks = d.customRanks.map((r) => r.id).filter((r) => d.ranks.includes(r));
+    const ownSuits = d.customSuits.map((x) => x.id).filter((x) => d.suits.includes(x));
+    if (chosen) this.store.updateDeck(d.id, { ranks: [...chosen.ranks, ...ownRanks], suits: [...ALL_SUITS, ...ownSuits] });
   }
 
   protected packs(d: DeckDoc, event: Event): void {
@@ -151,11 +208,11 @@ export class DeckDetails {
     if (Number.isFinite(n)) this.store.updateDeck(d.id, { packs: Math.min(8, Math.max(1, n)) });
   }
 
-  /** Turns a rank or suit in or out of the deck - never the last one. */
+  /** Turns a rank or suit in or out of the deck - never the last one, unless the deck has extra cards to be. */
   protected toggle(d: DeckDoc, key: 'ranks' | 'suits', value: string): void {
-    const all = key === 'ranks' ? ALL_RANKS : ALL_SUITS;
+    const all = key === 'ranks' ? this.allRanks() : this.allSuits().map((x) => x.id);
     const has = d[key].includes(value);
-    if (has && d[key].length === 1) return;
+    if (has && d[key].length === 1 && !d.extras.length) return;
     this.store.updateDeck(d.id, { [key]: all.filter((v) => (v === value ? !has : d[key].includes(v))) });
   }
 }

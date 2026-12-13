@@ -101,7 +101,8 @@ A scene is a board with:
   a computer seat plays by its own `aiTurn()` - one undo step, undo never
   stops in one - and one without is an error at its turn, not a fallback.
 - **decks** - named (`pack`, `red`, `shoe`), each with its packs, ranks and
-  suits, its own look (theme and back colour - the engine's
+  suits, cards of its own (see Decks of any kind, below), its own look
+  (theme, back colour or picture, face layout, paper and inks - the engine's
   `TableOptions.styleOf`), the zone it starts in (decks sharing a zone are
   shuffled together), and a script (`onEmpty`). Card ids carry their deck:
   `red/spades-A`, `red/spades-A~2`; `card.deck` is its name. Scripts deal a
@@ -392,6 +393,35 @@ that takes your cards, or a foundation that takes nothing, shows at a
 glance. Nothing happens by itself here, and on a computer's turn there are
 no arrows: none of it is yours to move. It is the engine's
 `routeMap(board).show(table)` (and `routes(table)` for the data).
+
+## Decks of any kind
+
+A deck is a grid - its ranks by its suits - again for every pack, and then
+whatever the game needs on top, all declared on the deck (Details, with the
+deck chosen):
+
+- **Suits of its own** - `stars`, with a glyph (★, any character) or a
+  picture, inked like the four, and the colour it counts as: red, black or
+  neither. A deck can be nothing but its own suits.
+- **Ranks of its own** - `C` worth 11.5 sits between the jack and the queen;
+  `rank(card)` answers its worth, and the grid is laid out by it.
+- **Extra cards** - jokers (a red and a black, `rank: 'Joker'`, `suit: 'red'`),
+  a `Wild`, a bonus: any rank, any suit or none, a colour and a worth. With no
+  ranks or suits at all a deck is only its extras - an Uno-like deck.
+- **Cards** - every kind of card in the deck, and how many a pack holds: 0
+  takes the 2♦ out, 2 doubles the Q♠ (its second copy's id is
+  `pack/spades-Q*2`). Choose one to draw it its own way: the engine's joker,
+  a picture (filling the card, all of it on the paper, or the middle under
+  the corners), words across it (WILD, +4), its own corner and ink.
+
+Every card carries what it counts as: `card.value` (what `rank` answers) and
+`card.color` (`'red'`, `'black'`, `'none'`); `follows` alternates and matches
+colours by it, and a card of neither colour alternates with nothing. Pictures
+are kept in the project, drawn down to card size as they are chosen. In the
+engine it is `CardStyle.faceArt` (by `suit|rank`: `{ kind: 'joker' }`,
+`{ image, fit, title, index, ink }`), `CardStyle.backArt`, and `suitArt`
+taking a URL or `'text:★'` beside the package's file names. A tutorial names
+any card as `rank|suit`: `Joker|red`, `C|stars`, `Wild|`.
 
 ## Tutorials
 

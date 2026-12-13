@@ -4,7 +4,7 @@ import { Engine, serviceOf } from '../runtime/engine.js';
 import { disposeCourtWorker } from './court-worker.js';
 import { PersistedArt } from './persisted-art.js';
 import {
-  DEFAULT_DECK_THEME, DeckTheme, cardAssetBase, colorCss, deckThemePath, fontsReady,
+  CARD_INDEX_FONT, DEFAULT_DECK_THEME, DeckTheme, cardAssetBase, colorCss, deckThemePath, fontsReady,
 } from '../core/index.js';
 
 // The loaded art a card is painted from, and the dependencies between them.
@@ -73,6 +73,7 @@ export function artKind(key: string): ArtKind {
   if (key === FONT_ASSET) return 'font';
   if (key.startsWith('suit:')) return 'suit';
   if (key.startsWith('back:')) return 'back';
+  if (key.startsWith('image:')) return 'other';
   if (key.startsWith('pce-court-')) return 'court';
   return 'other';
 }
@@ -81,6 +82,37 @@ export function artKind(key: string): ArtKind {
 export const FONT_ASSET = 'font:faces';
 
 export const suitAssetKey = (suit: string) => `suit:${suit}`;
+
+/** A short, stable name for a long string - a data: URL - to key art by. */
+export function artHash(text: string): string {
+  let h = 0x811c9dc5;
+  for (let i = 0; i < text.length; i++) {
+    h ^= text.charCodeAt(i);
+    h = Math.imul(h, 0x01000193);
+  }
+  return `${(h >>> 0).toString(36)}${text.length.toString(36)}`;
+}
+
+/**
+ * Where a suit's glyph comes from, as `suitArt` names it: a file in
+ * assets/cards/suits (`'spade'`), a picture's URL or data: URL, or
+ * `'text:★'` - a character, drawn. Whatever it is, it is a shape, inked in
+ * the suit's colour like the four.
+ */
+export function suitArtSource(file: string): { kind: 'file' | 'url' | 'text'; value: string } {
+  if (file.startsWith('text:')) return { kind: 'text', value: file.slice(5) };
+  if (file.includes(':') || file.includes('/')) return { kind: 'url', value: file };
+  return { kind: 'file', value: file };
+}
+
+/** The key a suit's glyph is kept under: the suit's own for the package's files, else named by its source too. */
+export function suitArtKey(suit: string, file: string | undefined): string {
+  if (!file || suitArtSource(file).kind === 'file') return suitAssetKey(suit);
+  return `suit:${suit}@${artHash(file)}`;
+}
+
+/** The key a picture by URL is kept under. */
+export const imageAssetKey = (url: string) => `image:${artHash(url)}`;
 export const backAssetKey = (theme: DeckTheme) => `back:${theme}`;
 
 /** What the store tells each board's art about. */
@@ -336,10 +368,10 @@ export class ArtStore {
    * whatever a game's own suit needs; the color is composited in once per
    * suit and ink.
    */
-  inkedSuit(suit: string, ink: number, lookup: ArtLookup): Source | undefined {
-    const source = lookup.get(suitAssetKey(suit));
+  inkedSuit(suit: string, ink: number, lookup: ArtLookup, artKey = suitAssetKey(suit)): Source | undefined {
+    const source = lookup.get(artKey);
     if (!source) return undefined;
-    const key = `${suit}-${ink.toString(16)}`;
+    const key = `${artKey}-${ink.toString(16)}`;
     let canvas = this.inked.get(key);
     if (canvas && canvas.width === source.width) return canvas;
     const out = document.createElement('canvas');
@@ -423,8 +455,8 @@ export class CardArt {
     font: string, size: number, color: string, x: number, y: number): number {
     return this.store.text(pen, text, font, size, color, x, y);
   }
-  inkedSuit(suit: string, ink: number, lookup: ArtLookup): Source | undefined {
-    return this.store.inkedSuit(suit, ink, lookup);
+  inkedSuit(suit: string, ink: number, lookup: ArtLookup, artKey?: string): Source | undefined {
+    return this.store.inkedSuit(suit, ink, lookup, artKey);
   }
 
   /**
@@ -520,8 +552,7 @@ export async function loadCardArt(board: Board, options: CardArtOptions = {}): P
   const suitArt = options.suitArt ?? STANDARD_SUIT_ART;
   await Promise.all([
     fontsReady(),
-    ...Object.entries(suitArt).map(([suit, file]) =>
-      art.load(suitAssetKey(suit), `${cardAssetBase()}/suits/${file}.svg`, { width: 200, height: 200 })),
+    ...Object.entries(suitArt).map(([suit, file]) => loadSuitArt(art, suit, file)),
     ...themes.map((theme) => art.load(backAssetKey(theme), deckThemePath(theme, 'back.webp'))),
   ]);
 }
@@ -535,9 +566,43 @@ export function ensureArt(board: Board, theme: DeckTheme, suit: string,
   const art = CardArt.of(board);
   if (!art.has(backAssetKey(theme))) void art.load(backAssetKey(theme), deckThemePath(theme, 'back.webp'));
   const file = suitArt[suit];
-  if (file && !art.has(suitAssetKey(suit))) {
-    void art.load(suitAssetKey(suit), `${cardAssetBase()}/suits/${file}.svg`, { width: 200, height: 200 });
-  }
+  if (file && !art.has(suitArtKey(suit, file))) void loadSuitArt(art, suit, file);
+}
+
+/** The edge of a suit glyph's square, in pixels: drawn down to every size a pip comes in. */
+const GLYPH_PX = 200;
+
+/** Gets a suit's glyph, from wherever `suitArt` says it is. */
+function loadSuitArt(art: CardArt, suit: string, file: string): Promise<void> {
+  const key = suitArtKey(suit, file);
+  const source = suitArtSource(file);
+  if (source.kind === 'file') return art.load(key, `${cardAssetBase()}/suits/${source.value}.svg`, { width: GLYPH_PX, height: GLYPH_PX });
+  if (source.kind === 'url') return art.load(key, source.value, { width: GLYPH_PX, height: GLYPH_PX });
+  if (art.has(key)) return Promise.resolve();
+  // A character: white on transparency like the files, once the fonts are in.
+  const job = fontsReady().then(() => {
+    if (typeof document === 'undefined') return;
+    const canvas = document.createElement('canvas');
+    canvas.width = canvas.height = GLYPH_PX;
+    const pen = canvas.getContext('2d', CPU)!;
+    pen.fillStyle = '#fff';
+    pen.textAlign = 'center';
+    pen.textBaseline = 'middle';
+    pen.font = `bold ${GLYPH_PX * 0.82}px ${CARD_INDEX_FONT}`;
+    const m = pen.measureText(source.value);
+    // Fitted to the square by its inked box, so a wide glyph is not cut off and a small one fills it.
+    const w = (m.actualBoundingBoxLeft ?? 0) + (m.actualBoundingBoxRight ?? m.width);
+    const h = (m.actualBoundingBoxAscent ?? GLYPH_PX * 0.6) + (m.actualBoundingBoxDescent ?? 0);
+    const k = Math.min(1.6, (GLYPH_PX * 0.9) / Math.max(1, w, h));
+    pen.translate(GLYPH_PX / 2, GLYPH_PX / 2);
+    pen.scale(k, k);
+    const dy = ((m.actualBoundingBoxAscent ?? 0) - (m.actualBoundingBoxDescent ?? 0)) / 2;
+    const dx = ((m.actualBoundingBoxLeft ?? 0) - (m.actualBoundingBoxRight ?? 0)) / 2;
+    pen.fillText(source.value, dx, dy);
+    art.provide(key, canvas);
+  });
+  art.expect(key, job);
+  return job;
 }
 
 /**
@@ -552,13 +617,14 @@ export function suitTexture(board: Board, suit: string, color: number, size = 48
   suitArt: Readonly<Record<string, string>> = STANDARD_SUIT_ART): Region {
   const art = CardArt.of(board);
   ensureArt(board, DEFAULT_DECK_THEME, suit, suitArt);
+  const artKey = suitArtKey(suit, suitArt[suit]);
   const px = Math.ceil(size * board.pixelRatio);
-  const key = `pip-${suit}-${color.toString(16)}-${px}`;
+  const key = `pip-${artKey}-${color.toString(16)}-${px}`;
   const existing = board.atlas.acquire(key);
   if (existing) return existing;
   const region = board.atlas.reserve(key, px, px);
   art.paintTracked(region, (lookup) => (pen, w, h) => {
-    const glyph = art.inkedSuit(suit, color, lookup);
+    const glyph = art.inkedSuit(suit, color, lookup, artKey);
     if (glyph) pen.drawImage(glyph, 0, 0, w, h);
   });
   return region;

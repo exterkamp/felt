@@ -1,13 +1,13 @@
 import type { Painter, Region } from '../gl/atlas.js';
 import type { Board } from '../scene/board.js';
 import {
-  BASE_CARD_WIDTH, CARD_INDEX_FONT, CardFaceMetrics, COURT_PALETTES, CourtPalette, DECK_STOCK,
+  BASE_CARD_WIDTH, CARD_INDEX_FONT, DISPLAY_FONT, CardFaceMetrics, COURT_PALETTES, CourtPalette, DECK_STOCK,
   DEFAULT_BACK_COLOR, DEFAULT_DECK_THEME, DEFAULT_FACE_STYLE, DeckTheme, FaceStyle, RANKS, Rank,
   SUITS, SuitInk, cardFaceMetrics, colorCss, courtArtRect, courtHighlight, courtPaper, cssColor,
   inkOf, isCourtRank, pipPlaces, themeInk,
 } from '../core/index.js';
 import {
-  ArtLookup, CardArt, FONT_ASSET, STANDARD_SUIT_ART, backAssetKey, ensureArt,
+  ArtLookup, CardArt, FONT_ASSET, STANDARD_SUIT_ART, artHash, backAssetKey, ensureArt, imageAssetKey, suitArtKey,
 } from './card-art.js';
 import { courtTextureKey, courtWidthFor, renderCourt } from './court-art.js';
 
@@ -69,7 +69,49 @@ export interface CardStyle {
    * exactly what is drawn.
    */
   overlay?: FaceOverlay;
+  /**
+   * A picture for the back in place of the theme's: a URL or a data: URL,
+   * drawn over `backColor` to the card's edges (cropped to fill it).
+   */
+  backArt?: string;
+  /**
+   * Faces drawn otherwise than by pips and portrait, by `suit|rank`: a
+   * joker, a picture, words. Any face not named is drawn as ever - and a
+   * rank or suit the package has never heard of is drawn as its index and
+   * one big glyph, so a deck of invented cards still reads.
+   */
+  faceArt?: Readonly<Record<string, FaceArt>>;
 }
+
+/**
+ * How one face is drawn, when not as a standard card. Everything is
+ * optional and they layer: the paper, the picture, the joker, the words,
+ * the corners.
+ */
+export interface FaceArt {
+  /** `'joker'`: the package's own joker - JOKER down the corners, a star in the middle. */
+  kind?: 'joker';
+  /** A picture: a URL or a data: URL. */
+  image?: string;
+  /**
+   * How the picture sits: `'cover'` (default) runs to the card's edges,
+   * cropped; `'contain'` is all of it, on the paper; `'art'` fills the middle
+   * and leaves the corners their room.
+   */
+  fit?: 'cover' | 'contain' | 'art';
+  /** Words across the middle: WILD, +4. */
+  title?: string;
+  /**
+   * What the corners say. Default: the rank and its suit - none on a
+   * covering picture or a joker, which have their own. `''` for none.
+   */
+  index?: string;
+  /** The ink for the words, the corners and the joker. Default: the suit's. */
+  ink?: number;
+}
+
+/** The face key `faceArt` is looked up by. */
+export const faceArtKey = (suit: string, rank: string) => `${suit}|${rank}`;
 
 /** What an overlay is told about the face it is printed on. */
 export interface OverlayFace {
@@ -132,6 +174,7 @@ export class FaceSheet {
   private readonly cells = new Map<string, Region>();
   private readonly ink: SuitInk;
   private readonly suitArt: Readonly<Record<string, string>>;
+  private readonly faceArt: Readonly<Record<string, FaceArt>>;
   private readonly pxW: number;
   private readonly pxH: number;
   /**
@@ -155,6 +198,7 @@ export class FaceSheet {
     this.ink = style.ink;
     this.suitArt = style.suitArt;
     this.overlay = style.overlay;
+    this.faceArt = style.faceArt;
     this.pxW = Math.ceil(this.metrics.width * this.ratio);
     this.pxH = Math.ceil(this.metrics.height * this.ratio);
     const cellArea = (this.pxW + 4) * (this.pxH + 4);
@@ -199,6 +243,13 @@ export class FaceSheet {
     region = this.board.atlas.reserve(key, this.pxW, this.pxH);
     this.cells.set(id, region);
     const ink = inkOf(this.ink, suit);
+    const custom = this.faceArt[faceArtKey(suit, rank)];
+    if (custom) {
+      const art = CardArt.of(this.board);
+      if (custom.image && !art.has(imageAssetKey(custom.image))) void art.load(imageAssetKey(custom.image), custom.image);
+      art.paintTracked(region, (lookup) => this.customPainter(lookup, art, suit, rank, custom.ink ?? ink, custom));
+      return region;
+    }
     const courtKey = isCourtRank(rank)
       ? courtTextureKey(this.palette, rank, suit, this.courtWidth, this.metrics.court.cut) : '';
     const art = CardArt.of(this.board);
@@ -293,7 +344,7 @@ export class FaceSheet {
       pen.fillStyle = colorCss(paper);
       pen.fillRect(-metrics.width / 2, -metrics.height / 2, metrics.width, metrics.height);
 
-      const glyph = art.inkedSuit(suit, ink, lookup);
+      const glyph = art.inkedSuit(suit, ink, lookup, suitArtKey(suit, this.suitArt[suit]));
       const portrait = courtKey ? lookup.get(courtKey) : undefined;
       let court: OverlayFace['court'];
       if (portrait) {
@@ -338,6 +389,69 @@ export class FaceSheet {
       }
     };
   }
+  /** A face of `faceArt`'s: the paper, its picture, the joker, its words, its corners - each if it has one. */
+  private customPainter(lookup: ArtLookup, art: CardArt, suit: string, rank: string, ink: number, face: FaceArt): Painter {
+    const { metrics, paper } = this;
+    lookup.get(FONT_ASSET);
+    const glyph = art.inkedSuit(suit, ink, lookup, suitArtKey(suit, this.suitArt[suit]));
+    const picture = face.image ? lookup.get(imageAssetKey(face.image)) : undefined;
+    const fit = face.fit ?? 'cover';
+    const covered = !!face.image && fit === 'cover';
+    return (pen, w, h) => {
+      pen.scale(w / metrics.width, h / metrics.height);
+      pen.translate(metrics.width / 2, metrics.height / 2);
+      const W = metrics.width;
+      const H = metrics.height;
+      pen.fillStyle = colorCss(paper);
+      pen.fillRect(-W / 2, -H / 2, W, H);
+      if (picture) {
+        const box = fit === 'cover' ? { x: -W / 2, y: -H / 2, w: W, h: H }
+          : fit === 'contain' ? { x: -W / 2 + W * 0.06, y: -H / 2 + W * 0.06, w: W * 0.88, h: H - W * 0.12 }
+            : artBox(metrics);
+        const k = fit === 'cover'
+          ? Math.max(box.w / picture.width, box.h / picture.height)
+          : Math.min(box.w / picture.width, box.h / picture.height);
+        const pw = picture.width * k;
+        const ph = picture.height * k;
+        pen.save();
+        pen.beginPath();
+        pen.rect(box.x, box.y, box.w, box.h);
+        pen.clip();
+        art.blit(pen, picture, box.x + (box.w - pw) / 2, box.y + (box.h - ph) / 2, pw, ph);
+        pen.restore();
+      }
+      if (face.kind === 'joker') joker(art, pen, metrics, ink, !picture);
+      if (face.title) title(pen, metrics, face.title, ink, paper, !!picture);
+      const index = face.index ?? (covered || face.kind === 'joker' ? '' : rank);
+      if (index) {
+        // The suit beside the rank only where the corner says the rank.
+        const g = index === rank ? glyph : undefined;
+        corner(art, pen, metrics, index, ink, g, false);
+        if (metrics.corners === 2) corner(art, pen, metrics, index, ink, g, true);
+      }
+      if (this.overlay) {
+        pen.save();
+        this.overlay.paint(pen as CanvasRenderingContext2D, { metrics, suit, rank });
+        pen.restore();
+      }
+    };
+  }
+}
+
+/** The middle of a face, clear of its corners: where a picture with `fit: 'art'` goes. */
+function artBox(metrics: CardFaceMetrics): { x: number; y: number; w: number; h: number } {
+  const W = metrics.width;
+  const H = metrics.height;
+  const { index } = metrics;
+  if (metrics.corners === 2) {
+    // Where a printed court's panel goes: between the corners, which run down the sides.
+    const w = W * (metrics.court.panel || 0.7);
+    return { x: -w / 2, y: -H / 2 + H * 0.08, w, h: H * 0.84 };
+  }
+  // Under the one corner.
+  const under = (index.stacked ? index.suitY + index.suitSize / 2 : index.y + index.fontSize * 0.6) + W * 0.04;
+  const margin = W * 0.08;
+  return { x: -W / 2 + margin, y: under, w: W - margin * 2, h: H / 2 - margin - under };
 }
 
 /**
@@ -360,14 +474,83 @@ function corner(art: CardArt, pen: Parameters<Painter>[0], metrics: CardFaceMetr
   pen.restore();
 }
 
+type FacePen = Parameters<Painter>[0];
+
+/** The package's joker: JOKER down the corner (both corners, on a face with two) and, with no picture, a star in a ring. */
+function joker(art: CardArt, pen: FacePen, metrics: CardFaceMetrics, ink: number, middle: boolean): void {
+  const W = metrics.width;
+  const { index } = metrics;
+  const size = index.fontSize * 0.72;
+  const font = `bold ${size}px ${CARD_INDEX_FONT}`;
+  const css = colorCss(ink);
+  const letters = (turned: boolean) => {
+    pen.save();
+    if (turned) pen.rotate(Math.PI);
+    'JOKER'.split('').forEach((letter, k) => art.text(pen, letter, font, size, css, index.x, index.y - index.fontSize * 0.1 + k * size * 0.98));
+    pen.restore();
+  };
+  letters(false);
+  if (metrics.corners === 2) letters(true);
+  if (!middle) return;
+  const cy = metrics.corners === 2 ? 0 : metrics.height * 0.06;
+  const r = W * 0.24;
+  pen.save();
+  pen.translate(0, cy);
+  pen.strokeStyle = css;
+  pen.lineWidth = Math.max(0.6, W / 55);
+  pen.beginPath();
+  pen.arc(0, 0, r * 1.42, 0, Math.PI * 2);
+  pen.stroke();
+  pen.beginPath();
+  for (let k = 0; k < 10; k++) {
+    const a = -Math.PI / 2 + (k * Math.PI) / 5;
+    const rr = k % 2 ? r * 0.42 : r;
+    if (k) pen.lineTo(Math.cos(a) * rr, Math.sin(a) * rr);
+    else pen.moveTo(Math.cos(a) * rr, Math.sin(a) * rr);
+  }
+  pen.closePath();
+  pen.fillStyle = css;
+  pen.fill();
+  pen.restore();
+}
+
+/** Words across the middle of a face, as big as fit. Over a picture, edged in the paper so they read. */
+function title(pen: FacePen, metrics: CardFaceMetrics, text: string, ink: number, paper: number, onPicture: boolean): void {
+  const W = metrics.width;
+  const lines = text.split('\n').slice(0, 3);
+  let size = W * 0.3;
+  pen.save();
+  pen.font = `bold ${size}px ${DISPLAY_FONT}`;
+  const widest = Math.max(...lines.map((l) => pen.measureText(l).width), 1);
+  size = Math.min(size, (size * W * 0.82) / widest, (metrics.height * 0.5) / lines.length);
+  pen.font = `bold ${size}px ${DISPLAY_FONT}`;
+  pen.textAlign = 'center';
+  pen.textBaseline = 'middle';
+  pen.lineJoin = 'round';
+  lines.forEach((line, k) => {
+    const y = (k - (lines.length - 1) / 2) * size * 1.08;
+    if (onPicture) {
+      pen.strokeStyle = colorCss(paper);
+      pen.lineWidth = size * 0.22;
+      pen.strokeText(line, 0, y);
+    }
+    pen.fillStyle = colorCss(ink);
+    pen.fillText(line, 0, y);
+  });
+  pen.restore();
+}
+
 /** A back: one picture for a theme, a colour and a size. */
 export class BackSheet {
   users = 0;
   readonly region: Region;
 
   constructor(board: Board, readonly key: string, theme: DeckTheme, readonly color: number,
-    metrics: CardFaceMetrics, ratio: number) {
+    metrics: CardFaceMetrics, ratio: number, picture?: string) {
     ensureArt(board, theme, 'spades');
+    const art = CardArt.of(board);
+    const pictureKey = picture ? imageAssetKey(picture) : '';
+    if (picture && !art.has(pictureKey)) void art.load(pictureKey, picture);
     this.board = board;
     const kept = board.atlas.acquire(key);
     if (kept) {
@@ -378,6 +561,15 @@ export class BackSheet {
     CardArt.of(board).paintTracked(this.region, (lookup) => (pen, w, h) => {
       pen.fillStyle = colorCss(color);
       pen.fillRect(0, 0, w, h);
+      if (pictureKey) {
+        // Its own picture, cropped to fill the card.
+        const image = lookup.get(pictureKey);
+        if (image) {
+          const k = Math.max(w / image.width, h / image.height);
+          art.blit(pen, image, (w - image.width * k) / 2, (h - image.height * k) / 2, image.width * k, image.height * k);
+        }
+        return;
+      }
       const image = lookup.get(backAssetKey(theme));
       if (image) pen.drawImage(image, 0, 0, w, h);
     });
@@ -408,6 +600,23 @@ export interface ResolvedStyle {
   ratio: number;
   suitArt: Readonly<Record<string, string>>;
   overlay: FaceOverlay | undefined;
+  faceArt: Readonly<Record<string, FaceArt>>;
+  backArt: string | undefined;
+}
+
+const NO_FACE_ART: Readonly<Record<string, FaceArt>> = Object.freeze({});
+/** Each faceArt map's key, worked out once: maps are made once per deck and handed to every card. */
+const faceArtKeys = new WeakMap<object, string>();
+
+function faceArtFamily(faces: Readonly<Record<string, FaceArt>>): string {
+  if (faces === NO_FACE_ART) return '';
+  let key = faceArtKeys.get(faces);
+  if (key === undefined) {
+    const entries = Object.keys(faces).sort().map((k) => [k, faces[k]]);
+    key = entries.length ? `|faces=${artHash(JSON.stringify(entries))}` : '';
+    faceArtKeys.set(faces, key);
+  }
+  return key;
 }
 
 export function resolveStyle(style: CardStyle, boardRatio: number): ResolvedStyle {
@@ -430,6 +639,8 @@ export function resolveStyle(style: CardStyle, boardRatio: number): ResolvedStyl
     ratio: style.pixelRatio ?? boardRatio,
     suitArt: style.suitArt ?? STANDARD_SUIT_ART,
     overlay: style.overlay,
+    faceArt: style.faceArt ?? NO_FACE_ART,
+    backArt: style.backArt || undefined,
   };
 }
 
@@ -447,12 +658,15 @@ function faceFamily(s: ResolvedStyle): string {
   const m = s.metrics;
   // Inks by the standard suits; a function's answer for an invented suit is
   // still read per cell, and the cell is keyed by the sheet that drew it.
-  const inks = SUITS.map((suit) => inkOf(s.ink, suit).toString(16)).join('.');
+  // And of every suit the style names art or faces for: a deck's own suits are inked by it too.
+  const named = new Set<string>([...SUITS, ...Object.keys(s.suitArt), ...Object.keys(s.faceArt).map((k) => k.slice(0, k.indexOf('|')))]);
+  const inks = [...named].map((suit) => inkOf(s.ink, suit).toString(16)).join('.');
   const p = s.palette;
   const court = `${p.ink}${p.gold}${p.red}${courtPaper(p)}${courtHighlight(p)}`.replace(/#/g, '');
-  const art = Object.entries(s.suitArt).map(([k, v]) => `${k}=${v}`).join(',');
   const overlay = s.overlay ? `|over=${s.overlay.key}` : '';
-  return `sheet|${m.face}|${s.paper.toString(16)}|${inks}|${court}|${s.theme}|${art}${overlay}`;
+  // Suit art by URL is named by a hash of it: a data: URL in a key would be most of the key.
+  const art = Object.entries(s.suitArt).map(([k, v]) => `${k}=${v.length > 40 ? artHash(v) : v}`).join(',');
+  return `sheet|${m.face}|${s.paper.toString(16)}|${inks}|${court}|${s.theme}|${art}${overlay}${faceArtFamily(s.faceArt)}`;
 }
 
 function backKey(s: ResolvedStyle): string {
@@ -460,7 +674,7 @@ function backKey(s: ResolvedStyle): string {
 }
 
 function backFamily(s: ResolvedStyle): string {
-  return `back|${s.theme}|${s.backColor.toString(16)}|${s.metrics.face}`;
+  return `back|${s.theme}|${s.backColor.toString(16)}|${s.metrics.face}${s.backArt ? `|art=${artHash(s.backArt)}` : ''}`;
 }
 
 /** The board's card sheets. One per board; reach it with `CardSheets.of`. */
@@ -517,7 +731,7 @@ export class CardSheets {
     const key = backKey(style);
     let sheet = this.backs.get(key);
     if (!sheet) {
-      sheet = new BackSheet(this.board, key, style.theme, style.backColor, style.metrics, style.ratio);
+      sheet = new BackSheet(this.board, key, style.theme, style.backColor, style.metrics, style.ratio, style.backArt);
       this.backs.set(key, sheet);
       this.families.set(sheet, { family: backFamily(style), width: style.metrics.width });
     }

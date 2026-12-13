@@ -3,7 +3,7 @@ import { fullAncestor } from 'acorn-walk';
 import { RANKS, SUITS } from '@exterkamp/felt';
 import { type CompiledScene, type RuleFn, compileScene, describeProblem, ruleBody } from '../project/compile.js';
 import {
-  ALL_RANKS, ALL_SUITS, type CardData, type PageDoc, type SceneDoc, type ZoneDoc, instanceIds, sceneNames, sceneObjects,
+  type CardData, type PageDoc, type SceneDoc, type ZoneDoc, instanceIds, sceneDeck, sceneNames, sceneObjects,
 } from '../project/project.js';
 import { cardHelpers } from './helpers.js';
 
@@ -370,21 +370,18 @@ export function analyzeReach(scene: SceneDoc, pages: readonly PageDoc[] = [], pr
     compiled = made.scene;
   }
 
-  // Every face once - a second pack's cards are the same to a rule, by face.
+  // Every face once - a second pack's cards, a doubled card, are the same to a rule, by face.
   const seenFaces = new Set<string>();
   const deck: CardData[] = [];
   for (const d of scene.decks) {
-    for (const suit of ALL_SUITS) {
-      if (!d.suits.includes(suit)) continue;
-      for (const rank of ALL_RANKS) {
-        if (!d.ranks.includes(rank) || seenFaces.has(`${suit}-${rank}`)) continue;
-        seenFaces.add(`${suit}-${rank}`);
-        deck.push({ suit, rank, id: `${d.id}/${suit}-${rank}`, faceUp: true, deck: d.id });
-      }
+    for (const c of sceneDeck(d)) {
+      if (seenFaces.has(`${c.suit}|${c.rank}`)) continue;
+      seenFaces.add(`${c.suit}|${c.rank}`);
+      deck.push({ ...c, id: `${d.id}/${c.suit}-${c.rank}`, faceUp: true });
     }
   }
-  const ranks = ALL_RANKS.filter((r) => deck.some((c) => c.rank === r));
-  const suits = ALL_SUITS.filter((s) => deck.some((c) => c.suit === s));
+  const ranks = [...new Set(deck.map((c) => c.rank))];
+  const suits = [...new Set(deck.map((c) => c.suit).filter(Boolean))];
 
   // #region The made-up table
   let current: World = { contents: new Map(), state: {}, turn: undefined, phase: undefined };

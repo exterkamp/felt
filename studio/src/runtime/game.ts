@@ -4,6 +4,8 @@ import {
 } from '@exterkamp/felt';
 import { type CompiledScene, type HookName, type RuleFn, compileScene, describeProblem } from '../project/compile.js';
 import { mayGo } from '../project/flow.js';
+import { deckStyle } from './deck-style.js';
+import { rankValueIn, suitColor } from '../project/deck.js';
 import { type StyleKind, type UiStyle, type UiTheme, feltTheme, styleDeclarations } from '../project/ui-theme.js';
 import { type HandZone, Pile, cardsRevealed, highlights, particlesOf, toastsOf } from '@exterkamp/felt';
 
@@ -105,9 +107,9 @@ export interface DeckHandle {
   readonly inPlay: CardSprite[];
 }
 
-/** How each deck's cards look: its theme, and its back. */
+/** How each deck's cards look: its theme, its back, its stock and inks, its suits' glyphs and its faces drawn its own way. */
 export function deckStyles(decks: readonly DeckDoc[]): (card: Card) => CardStyle | undefined {
-  const styles = new Map(decks.map((d) => [d.id, { theme: d.theme as DeckTheme, backColor: backColorOf(d) }]));
+  const styles = new Map(decks.map((d) => [d.id, deckStyle(d)]));
   return (card) => styles.get((card as Card & { deck?: string }).deck ?? '');
 }
 
@@ -460,6 +462,8 @@ export function startGame(scene: SceneDoc, host: GameHost, seed = Math.floor(Mat
     const z = zones[doc.startsIn];
     return Array.isArray(z) ? z[0] : z;
   };
+  const deckValue = (id: string, rank: string) => { const d = scene.decks.find((x) => x.id === id); return d ? rankValueIn(d, rank) : 0; };
+  const deckColor = (id: string, suit: string) => { const d = scene.decks.find((x) => x.id === id); return (d && suitColor(d, suit)) ?? 'none'; };
   const decks: DeckHandle[] = scene.decks.map((doc) => {
     const own = sceneDeck(doc) as (Card & CardData)[];
     return {
@@ -685,6 +689,9 @@ export function startGame(scene: SceneDoc, host: GameHost, seed = Math.floor(Mat
       const data = {
         suit: src.suit, rank: src.rank, faceUp: (options['faceUp'] as boolean | undefined) ?? !!src.faceUp,
         id: `${deck.id}/${src.suit}-${src.rank}#${++spawned}`, deck: deck.id,
+        // What it counts as, as its deck says: a copy keeps its own; a face named afresh is looked up.
+        value: (src as Partial<CardData>).value ?? deckValue(deck.id, src.rank),
+        color: (src as Partial<CardData>).color ?? deckColor(deck.id, src.suit),
       } as Card;
       const from = (options['from'] as { x: number; y: number } | undefined) ?? (() => { const p = to.next(); return { x: p.x, y: p.y - 40 }; })();
       const sprite = table.make(data, from);

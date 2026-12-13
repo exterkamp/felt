@@ -102,8 +102,11 @@ export interface CardSpec { rank: string; suit: string; faceUp?: boolean; text: 
 
 /** One card, `K♠`, `10h-`, `qd+`; or why it is not one. */
 export function parseCard(text: string): CardSpec | string {
+  // Any card at all, a deck's own included, as its rank and suit: Joker|red, C|stars, Wild| for no suit.
+  const any = /^([^|\s+]+)\|([^|\s+-]*)([+-]?)$/.exec(text.trim());
+  if (any) return { rank: any[1], suit: any[2], faceUp: any[3] === '+' ? true : any[3] === '-' ? false : undefined, text: text.trim() };
   const m = /^(10|[2-9]|[ajqkt])([shdc♠♥♦♣])([+-]?)$/i.exec(text.trim().replace('️', ''));
-  if (!m) return `"${text}" is not a card - write it as a rank and a suit: K♠, 10H, qd.`;
+  if (!m) return `"${text}" is not a card - write it as a rank and a suit: K♠, 10H, qd - or any card as rank|suit: Joker|red.`;
   const rank = m[1].toUpperCase() === 'T' ? '10' : m[1].toUpperCase();
   if (!RANKS.includes(rank)) return `"${text}": no rank ${m[1]}.`;
   return { rank, suit: SUIT_OF[m[2].toLowerCase()], faceUp: m[3] === '+' ? true : m[3] === '-' ? false : undefined, text: text.trim() };
@@ -121,8 +124,11 @@ export function parseCards(text: string): { cards: CardSpec[]; problems: string[
 }
 
 /** A card as it is written: K♠, with its facing if asked. */
+const STANDARD_RANK = /^(10|[2-9AJQK])$/;
+
 export function cardText(card: { rank: string; suit: string; faceUp?: boolean }, facing = false): string {
-  return `${card.rank}${SUIT_GLYPH[card.suit] ?? '?'}${facing && card.faceUp !== undefined ? (card.faceUp ? '+' : '-') : ''}`;
+  const face = SUIT_GLYPH[card.suit] && STANDARD_RANK.test(card.rank) ? `${card.rank}${SUIT_GLYPH[card.suit]}` : `${card.rank}|${card.suit}`;
+  return `${face}${facing && card.faceUp !== undefined ? (card.faceUp ? '+' : '-') : ''}`;
 }
 
 /** Whether a card is the one written. */

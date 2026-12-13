@@ -839,6 +839,25 @@ await sleep(300);
 await shot('11b-eights-deck');
 await evaluate(`__editor.store.undo()`);
 check(await until(`__editor.store.scene().decks[0].ranks.length === 13`, 2000), 'and undo puts it back');
+// Decks of any kind: jokers, a card doubled, a suit of its own, a card drawn as words.
+const deckType = `document.querySelector('app-deck-details .type')?.textContent`;
+await clickText('Jokers', 'app-deck-cards button');
+check(await until(`${deckType}?.includes('54 cards')`, 2000), 'Jokers adds a red and a black: 54 cards');
+await evaluate(`[...document.querySelectorAll('app-deck-cards .face')].find((b) => b.textContent.trim() === 'Q♠').click()`);
+await until(`!!document.querySelector('#k-copies')`, 2000);
+await evaluate(`document.querySelector('#k-copies').closest('.val').querySelector('button[aria-label="One more"]').click()`);
+check(await until(`${deckType}?.includes('55 cards') && __editor.store.scene().decks[0].counts['spades|Q'] === 2`, 2000), 'a card can be doubled: two Q♠');
+await clickText('Suit', 'app-deck-cards button');
+check(await until(`${deckType}?.includes('68 cards') && [...document.querySelectorAll('app-deck-details .tog.suit')].some((b) => b.textContent.trim() === '★')`, 2000),
+  'a suit of its own - stars, ★ - joins the grid: 13 more cards');
+await evaluate(`[...document.querySelectorAll('app-deck-cards .face')].find((b) => b.textContent.trim().startsWith('Joker (red)')).click()`);
+check(await until(`document.querySelector('#k-kind')?.value === 'joker'`, 2000), "the jokers are drawn as the engine's joker");
+check(await evaluate(`!document.querySelector('app-deck-cards .problems')`), 'and the deck has no problems');
+await sleep(400);
+await shot('11e-eights-deck-cards');
+const eightsSize = await evaluate(`__editor.store.scene().decks[0].extras.length`);
+for (let k = 0; k < 3; k++) await evaluate(`__editor.store.undo()`);
+check(await until(`${deckType}?.includes('52 cards')`, 2000) && eightsSize === 2, 'undo takes them all back: 52 cards');
 
 // Object scripts: the computer's brain is its seat's own script.
 await evaluate(`__editor.store.select({ kind: 'seat', id: 'west' })`);

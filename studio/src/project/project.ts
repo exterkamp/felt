@@ -6,6 +6,7 @@
 // the browser, what a project file holds, and what a standalone game ships
 // with. The runtime (studio/runtime) turns a scene of it into a Table.
 
+import { type DeckCard, type ExtraDoc, type FaceDoc, type RankDoc, type SuitDoc, deckCards, readDeckContents } from './deck.js';
 import { type TutorialDoc, readTutorial } from './tutorial.js';
 import type { ObjectKind } from './hooks.js';
 import { DEFAULT_STYLE, type UiTheme, feltTheme, readTheme } from './ui-theme.js';
@@ -327,6 +328,23 @@ export interface DeckDoc {
   /** The look of its cards: one of the engine's deck themes, and the colour behind the back's pattern. */
   theme: string;
   back: string;
+  /** A picture for the back (data: URL), over the colour, in place of the theme's pattern; '' the theme's. */
+  backImage: string;
+  /** How faces are laid out: 'mobile' one big pip, 'standard' a printed card's pips, 'jumbo' big corners. */
+  faceStyle: 'mobile' | 'standard' | 'jumbo';
+  /** The card stock, `#rrggbb`; '' the theme's. */
+  paper: string;
+  /** Its suits' ink, `#rrggbb`: the red suits' and the black's; '' the theme's. */
+  redInk: string;
+  blackInk: string;
+  /** Suits, ranks and cards of its own, how many of each card a pack holds, and faces drawn its own way - see deck.ts. */
+  customSuits: SuitDoc[];
+  customRanks: RankDoc[];
+  extras: ExtraDoc[];
+  /** Copies of a card a pack holds, by `suit|rank`: 0 taken out, 2 doubled. A card not named, 1. */
+  counts: Record<string, number>;
+  /** How a card is drawn, by `suit|rank`, when not as a standard card. */
+  faces: Record<string, FaceDoc>;
   /** Its own script: `onEmpty`. */
   script: string;
 }
@@ -350,31 +368,27 @@ export function newDeck(scene?: SceneDoc): DeckDoc {
   return {
     id: scene ? freshZoneName(scene, n ? `deck${n + 1}` : 'pack') : 'pack',
     packs: 1, ranks: [...ALL_RANKS], suits: [...ALL_SUITS], startsIn: '',
-    theme: DEFAULT_THEME, back: DEFAULT_BACKS[n % DEFAULT_BACKS.length], script: '',
+    theme: DEFAULT_THEME, back: DEFAULT_BACKS[n % DEFAULT_BACKS.length], ...DECK_LOOK_DEFAULTS,
+    customSuits: [], customRanks: [], extras: [], counts: {}, faces: {}, script: '',
   };
 }
 
+/** A deck's look, past its theme and back colour, as it starts: the theme's in everything. */
+export const DECK_LOOK_DEFAULTS: Pick<DeckDoc, 'backImage' | 'faceStyle' | 'paper' | 'redInk' | 'blackInk'> = {
+  backImage: '', faceStyle: 'mobile', paper: '', redInk: '', blackInk: '',
+};
+
 /** How many cards a deck holds. */
 export function deckSize(deck: DeckDoc): number {
-  return deck.packs * deck.ranks.length * deck.suits.length;
+  return deckCards(deck).length;
 }
 
-/** A card's data, as the runtime makes it: which deck it is from, too. */
-export interface CardData { suit: string; rank: string; id: string; faceUp: boolean; deck: string }
+/** A card's data, as the runtime makes it: which deck it is from, and what it counts as. */
+export type CardData = DeckCard;
 
-/** The deck's cards, in order, face down: `blue/spades-A`, and a second pack's `blue/spades-A~2`. */
+/** The deck's cards, in order, face down (deck.ts): `blue/spades-A`, a second pack's `blue/spades-A~2`. */
 export function sceneDeck(deck: DeckDoc): CardData[] {
-  const out: CardData[] = [];
-  for (let pack = 1; pack <= deck.packs; pack++) {
-    for (const suit of ALL_SUITS) {
-      if (!deck.suits.includes(suit)) continue;
-      for (const rank of ALL_RANKS) {
-        if (!deck.ranks.includes(rank)) continue;
-        out.push({ suit, rank, id: `${deck.id}/${suit}-${rank}${pack > 1 ? `~${pack}` : ''}`, faceUp: false, deck: deck.id });
-      }
-    }
-  }
-  return out;
+  return deckCards(deck);
 }
 
 /** Every deck's cards. */
@@ -831,14 +845,29 @@ const DECK_NAME = /^[A-Za-z_$][A-Za-z0-9_$]*$/;
 function readDecks(raw: Record<string, unknown>): DeckDoc[] {
   // A scene has the decks it lists, and no others.
   const listed = list(raw['decks']);
-  return listed.map((o, i) => ({
-    id: typeof o['id'] === 'string' && DECK_NAME.test(o['id']) ? o['id'] : `deck${i + 1}`,
-    packs: Math.max(1, Math.min(8, Math.round(num(o['packs'], 1)))),
-    ranks: strings(o['ranks'], ALL_RANKS, ALL_RANKS), suits: strings(o['suits'], ALL_SUITS, ALL_SUITS),
-    startsIn: str(o['startsIn'], ''),
-    theme: str(o['theme'], DEFAULT_THEME), back: str(o['back'], DEFAULT_BACKS[i % DEFAULT_BACKS.length]),
-    script: str(o['script'], ''),
-  }));
+  return listed.map((o, i) => {
+    const own = readDeckContents(o);
+    // Its own ranks and suits may be in the grid too; and a deck of nothing but extras holds no grid at all.
+    const grid = (v: unknown, standard: readonly string[], custom: readonly string[]) => {
+      if (!Array.isArray(v)) return [...standard];
+      const out = [...standard, ...custom].filter((a) => v.includes(a));
+      return out.length || own.extras.length ? out : [...standard];
+    };
+    const hex = (v: unknown) => (typeof v === 'string' && /^#[0-9a-fA-F]{6}$/.test(v) ? v : '');
+    return {
+      id: typeof o['id'] === 'string' && DECK_NAME.test(o['id']) ? o['id'] : `deck${i + 1}`,
+      packs: Math.max(1, Math.min(8, Math.round(num(o['packs'], 1)))),
+      ranks: grid(o['ranks'], ALL_RANKS, own.customRanks.map((r) => r.id)),
+      suits: grid(o['suits'], ALL_SUITS, own.customSuits.map((x) => x.id)),
+      startsIn: str(o['startsIn'], ''),
+      theme: str(o['theme'], DEFAULT_THEME), back: str(o['back'], DEFAULT_BACKS[i % DEFAULT_BACKS.length]),
+      backImage: typeof o['backImage'] === 'string' && o['backImage'].startsWith('data:image/') ? o['backImage'] : '',
+      faceStyle: oneOf(o['faceStyle'], ['mobile', 'standard', 'jumbo'] as const, 'mobile'),
+      paper: hex(o['paper']), redInk: hex(o['redInk']), blackInk: hex(o['blackInk']),
+      ...own,
+      script: str(o['script'], ''),
+    };
+  });
 }
 
 function readScene(raw: Record<string, unknown>): SceneDoc {

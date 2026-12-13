@@ -17,8 +17,15 @@ export interface FollowRule {
   wrap?: boolean;
 }
 
-const rank = (c: CardLike) => rankValue(dataOf(c).rank);
-const red = (c: CardLike) => colorOf(dataOf(c).suit) === 'red';
+/** A card's own value and colour, as its deck made it (deck.ts) - else the standard deck's. */
+type Counted = Card & { value?: number; color?: string };
+const rank = (c: CardLike) => (dataOf(c) as Counted).value ?? rankValue(dataOf(c).rank);
+/** 'red', 'black', or 'none' for a card that is neither (a suit of a deck's own, a joker). */
+const colorOfCard = (c: CardLike): string => {
+  const own = (dataOf(c) as Counted).color;
+  return own ?? colorOf(dataOf(c).suit) ?? 'none';
+};
+const red = (c: CardLike) => colorOfCard(c) === 'red';
 
 /** Whether `card` may go on `top` by `rule`. */
 function follows(card: CardLike, top: CardLike, rule: FollowRule = {}): boolean {
@@ -31,9 +38,10 @@ function follows(card: CardLike, top: CardLike, rule: FollowRule = {}): boolean 
         : a === b + 1 || (!!rule.wrap && b === 13 && a === 1);
   if (!byRank) return false;
   switch (rule.suit ?? 'any') {
-    case 'alternate': return red(card) !== red(top);
+    // A card that is neither red nor black alternates with nothing, and matches nothing's colour.
+    case 'alternate': { const a = colorOfCard(card); const b = colorOfCard(top); return a !== 'none' && b !== 'none' && a !== b; }
     case 'same': return dataOf(card).suit === dataOf(top).suit;
-    case 'color': return red(card) === red(top);
+    case 'color': { const a = colorOfCard(card); return a !== 'none' && a === colorOfCard(top); }
     default: return true;
   }
 }
@@ -44,12 +52,13 @@ function inSequence(cards: readonly CardLike[], rule: FollowRule = {}): boolean 
 }
 
 export const cardHelpers = {
-  /** 1 for an ace up to 13 for a king. */
+  /** 1 for an ace up to 13 for a king; a deck's own ranks and extras, what the deck says. */
   rank,
   isRed: red,
-  isBlack: (c: CardLike) => colorOf(dataOf(c).suit) === 'black',
-  colorOf: (c: CardLike) => colorOf(dataOf(c).suit),
-  sameColor: (a: CardLike, b: CardLike) => colorOf(dataOf(a).suit) === colorOf(dataOf(b).suit),
+  isBlack: (c: CardLike) => colorOfCard(c) === 'black',
+  /** 'red', 'black' - or 'none', for a card that counts as neither. */
+  colorOf: colorOfCard,
+  sameColor: (a: CardLike, b: CardLike) => { const x = colorOfCard(a); return x !== 'none' && x === colorOfCard(b); },
   follows,
   inSequence,
 };

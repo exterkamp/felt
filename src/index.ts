@@ -50,10 +50,10 @@ export { cardsReady, cardsRevealed, loadingReport } from './art/loading.js';
 export { PERSISTED_ART_VERSION, PersistedArt } from './art/persisted-art.js';
 export type { LoadingReport, LoadingStage, LoadingStageId } from './art/loading.js';
 export type { ArtKind, ArtStatus } from './art/card-art.js';
-export { BackSheet, CardSheets, FaceSheet, resolveStyle } from './art/card-sheets.js';
-export type { CardStyle, FaceOverlay, OverlayFace, ResolvedStyle } from './art/card-sheets.js';
+export { BackSheet, CardSheets, FaceSheet, faceArtKey, resolveStyle } from './art/card-sheets.js';
+export type { CardStyle, FaceArt, FaceOverlay, OverlayFace, ResolvedStyle } from './art/card-sheets.js';
 export {
-  ArtStore, CardArt, STANDARD_SUIT_ART, loadCardArt, preloadCardArt, suitTexture, ensureArt,
+  ArtStore, CardArt, STANDARD_SUIT_ART, artHash, imageAssetKey, loadCardArt, preloadCardArt, suitArtKey, suitArtSource, suitTexture, ensureArt,
 } from './art/card-art.js';
 export type { CardArtOptions, CourtCaches } from './art/card-art.js';
 export { COURT_RASTERS, courtTextureKey, courtWidthFor, renderCourt, renderCourtCanvas, renderCourts } from './art/court-art.js';
