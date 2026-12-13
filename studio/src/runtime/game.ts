@@ -145,6 +145,8 @@ export interface Game {
   readonly openPages: readonly string[];
   /** This game's record - every event so far - once it is dealt. */
   readonly record: GameRecord | undefined;
+  /** The game's chips, as scripts have them (chips.get('bank'), chips.stacks): for the studio and its tests. */
+  readonly chips: ReturnType<typeof chipsApi>['api']['chips'];
   /** Ms since the deal; stopped at the win. */
   readonly elapsed: number | undefined;
   /** Opens a page - the game's first page, a menu - by id. */
@@ -1362,6 +1364,7 @@ export function startGame(scene: SceneDoc, host: GameHost, seed = Math.floor(Mat
     get thinking() { return thinking; },
     get openPages() { return [...open]; },
     get record() { return current; },
+    get chips() { return pieceKit.api.chips; },
     get elapsed() { return current ? wonAfter ?? Math.round(performance.now() - dealtAt) : undefined; },
     showPage,
     coach(rules) { coach = rules; },

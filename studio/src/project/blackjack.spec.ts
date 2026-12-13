@@ -1,0 +1,120 @@
+import { describe, expect, it } from 'vitest';
+import { BLACKJACK_RULES, blackjack } from './example-blackjack';
+import { compileScene, describeProblem } from './compile';
+import { exportProblems } from './export';
+
+// The rules are the script's own: its rules region, run alone.
+const rules = new Function(`${BLACKJACK_RULES}\nreturn { handTotal, isNatural, perfectPairs, twentyOnePlus3, luckyLadies, buster, basicStrategy, decide };`)() as {
+  handTotal(cards: Card[]): { total: number; soft: boolean };
+  isNatural(cards: Card[]): boolean;
+  perfectPairs(a: Card, b: Card): Pay;
+  twentyOnePlus3(a: Card, b: Card, up: Card): Pay;
+  luckyLadies(a: Card, b: Card, dealerNatural: boolean): Pay;
+  buster(dealer: Card[]): Pay;
+  basicStrategy(cards: Card[], up: Card, can: Can): string;
+  decide(style: string, cards: Card[], up: Card, can: Can): string;
+};
+interface Card { rank: number; suit: string }
+type Pay = { name: string; pays: number } | null;
+interface Can { double: boolean; split: boolean; surrender: boolean }
+
+const SUIT: Record<string, string> = { s: 'spades', h: 'hearts', d: 'diamonds', c: 'clubs' };
+const RANK: Record<string, number> = { A: 1, T: 10, J: 11, Q: 12, K: 13 };
+/** 'Ah' is the ace of hearts, 'Tc' the ten of clubs. */
+const c = (s: string): Card => ({ rank: RANK[s[0]] ?? Number(s[0]), suit: SUIT[s[1]] });
+const cs = (s: string) => s.split(' ').map(c);
+const all: Can = { double: true, split: true, surrender: true };
+const pays = (p: Pay) => p?.pays ?? 0;
+
+describe('blackjack rules', () => {
+  it('totals hands: aces 11 until that busts, soft while one still is', () => {
+    expect(rules.handTotal(cs('As 6d'))).toEqual({ total: 17, soft: true });
+    expect(rules.handTotal(cs('As 6d 9c'))).toEqual({ total: 16, soft: false });
+    expect(rules.handTotal(cs('As Ad 9c'))).toEqual({ total: 21, soft: true });
+    expect(rules.handTotal(cs('Ks Qd 5c'))).toEqual({ total: 25, soft: false });
+    expect(rules.isNatural(cs('As Kd'))).toBe(true);
+    expect(rules.isNatural(cs('7s 7d 7c'))).toBe(false);
+  });
+
+  it('Perfect Pairs: perfect 25, coloured 12, mixed 6, no pair nothing', () => {
+    expect(pays(rules.perfectPairs(c('8h'), c('8h')))).toBe(25);
+    expect(pays(rules.perfectPairs(c('8h'), c('8d')))).toBe(12);
+    expect(pays(rules.perfectPairs(c('8h'), c('8s')))).toBe(6);
+    expect(rules.perfectPairs(c('Kh'), c('Qh'))).toBeNull();
+  });
+
+  it('21+3: suited trips, straight flush, trips, straight (ace low or high), flush', () => {
+    expect(pays(rules.twentyOnePlus3(c('9h'), c('9h'), c('9h')))).toBe(100);
+    expect(pays(rules.twentyOnePlus3(c('9h'), c('Th'), c('Jh')))).toBe(40);
+    expect(pays(rules.twentyOnePlus3(c('9h'), c('9s'), c('9d')))).toBe(30);
+    expect(pays(rules.twentyOnePlus3(c('Ah'), c('2s'), c('3d')))).toBe(10);
+    expect(pays(rules.twentyOnePlus3(c('Qh'), c('Ks'), c('Ad')))).toBe(10);
+    expect(pays(rules.twentyOnePlus3(c('Kh'), c('As'), c('2d')))).toBe(0);
+    expect(pays(rules.twentyOnePlus3(c('2h'), c('9h'), c('Kh')))).toBe(5);
+  });
+
+  it('Lucky Ladies: any 20, suited, matched, the queens of hearts - and with a dealer blackjack', () => {
+    expect(pays(rules.luckyLadies(c('Ks'), c('Qd'), false))).toBe(4);
+    expect(pays(rules.luckyLadies(c('As'), c('9d'), false))).toBe(4);
+    expect(pays(rules.luckyLadies(c('Ks'), c('Qs'), false))).toBe(9);
+    expect(pays(rules.luckyLadies(c('Js'), c('Js'), false))).toBe(19);
+    expect(pays(rules.luckyLadies(c('Qh'), c('Qh'), false))).toBe(125);
+    expect(pays(rules.luckyLadies(c('Qh'), c('Qh'), true))).toBe(1000);
+    expect(rules.luckyLadies(c('Ks'), c('9d'), false)).toBeNull();
+  });
+
+  it('Buster: only a dealer bust, paid by its cards', () => {
+    expect(rules.buster(cs('Ts 6d'))).toBeNull();
+    expect(pays(rules.buster(cs('Ts 6d 9c')))).toBe(1);
+    expect(pays(rules.buster(cs('2s 3d 4c 5h 2d 6c 7s')))).toBe(50);
+    expect(pays(rules.buster(cs('2s 2d 2c 2h 3d 3c 3s 9h')))).toBe(250);
+  });
+
+  it('basic strategy: the cells everyone learns', () => {
+    const s = (hand: string, up: string, can = all) => rules.basicStrategy(cs(hand), c(up), can);
+    expect(s('As Ad', '6h')).toBe('split');
+    expect(s('8s 8d', 'Th')).toBe('split');
+    expect(s('Ts Kd', '6h')).toBe('stand');
+    expect(s('9s 9d', '7h')).toBe('stand');
+    expect(s('5s 5d', '6h')).toBe('double');
+    expect(s('6s 5d', 'Th')).toBe('double');
+    expect(s('6s 5d', 'Ah')).toBe('hit');
+    expect(s('9s 7d', 'Th')).toBe('surrender');
+    expect(s('9s 7d', 'Th', { double: true, split: true, surrender: false })).toBe('hit');
+    expect(s('Ts 2d', '3h')).toBe('hit');
+    expect(s('Ts 2d', '4h')).toBe('stand');
+    expect(s('As 7d', '9h')).toBe('hit');
+    expect(s('As 7d', '2h')).toBe('stand');
+    expect(s('As 7d', '5h')).toBe('double');
+    expect(s('As 7d', '5h', { double: false, split: false, surrender: false })).toBe('stand');
+    expect(s('As 2d 3c', '4h', { double: false, split: false, surrender: false })).toBe('hit');
+    expect(s('As 6d 2c', '4h')).toBe('stand');
+    expect(s('Ts 7d', 'Ah')).toBe('stand');
+  });
+
+  it('each kind of player plays its own way', () => {
+    const up = c('6h');
+    expect(rules.decide('wild', cs('Ts Kd'), up, all)).toBe('stand');
+    expect(rules.decide('wild', cs('Qs Qd'), up, all)).toBe('split');
+    expect(rules.decide('timid', cs('Ts 3d'), c('Th'), all)).toBe('stand');
+    expect(rules.decide('gut', cs('Ts 4d'), c('Th'), all)).toBe('hit');
+    expect(rules.decide('gut', cs('Ts 5d'), c('Th'), all)).toBe('stand');
+    expect(rules.decide('book', cs('Ts 6d'), c('Th'), all)).toBe('surrender');
+  });
+});
+
+describe('the Blackjack example', () => {
+  it('compiles, has no problems and can be exported', () => {
+    const p = blackjack();
+    const compiled = compileScene(p.scenes[0], p.pages);
+    if (!compiled.ok) throw new Error(compiled.problems.map(describeProblem).join('; '));
+    expect(exportProblems(p)).toEqual([]);
+  });
+
+  it('seats five, each with a hand of up to four, and a screen of every button the game asks with', () => {
+    const scene = blackjack().scenes[0];
+    expect(scene.zones.filter((z) => z.id.startsWith('hand')).map((z) => z.repeat)).toEqual([4, 4, 4, 4, 4]);
+    expect(scene.hud.filter((w) => w.kind === 'button' && w.dock === 'bottom').map((w) => w.name)).toEqual(
+      ['chip5', 'chip25', 'chip100', 'clearBets', 'rebet', 'deal', 'hit', 'stand', 'double', 'split', 'surrender', 'insure', 'noInsure']);
+  });
+});

@@ -30,6 +30,8 @@ export interface StackSpec {
   label?: string;
   /** How untidy, 0 to 1. Default 0.35. */
   messy?: number;
+  /** Chips to a column before the next one starts beside it. Default 20. */
+  perColumn?: number;
 }
 
 export interface AnimateOptions { mirror?: boolean; speed?: number; delay?: number }
@@ -39,6 +41,26 @@ export function chipsApi(board: Board, docs: { chips?: ChipsDoc; animations?: re
   const doc = docs.chips ?? newChips();
   const clips = docs.animations ?? [];
   let pieces: Pieces | undefined;
+  /**
+   * The game has ended. From then on nothing here does anything, and what would resolve never does - as
+   * wait() never resolves once a game is over - so a script still running (a loop of rounds, awaiting a
+   * chip's flight) stops where it is instead of carrying on against chips that are gone.
+   */
+  let over = false;
+  const never = (): Promise<void> => new Promise(() => undefined);
+  /** Which stacks a player may take chips from and drop them on, by name; undefined, any. */
+  let dragFrom: Set<string> | undefined;
+  let tossing = true;
+  let dragOff: (() => void) | undefined;
+  const allowed = (stack: ChipStack | undefined) => !dragFrom || (!!stack && dragFrom.has(stack.id));
+  function drag(p: Pieces): void {
+    dragOff?.();
+    dragOff = p.draggable({
+      toss: tossing, throwFrom: tossing ? undefined : false, flick: tossing ? undefined : false,
+      canTake: (_chip, stack) => allowed(stack),
+      accepts: (_chips, to) => allowed(to),
+    });
+  }
   const named = new Map<string, ChipStack>();
   const fidgets = new Set<Idler>();
 
@@ -54,7 +76,7 @@ export function chipsApi(board: Board, docs: { chips?: ChipsDoc; animations?: re
     world.bounceChip = doc.physics.bounceChip;
     world.frictionTable = doc.physics.frictionFelt;
     world.frictionChip = doc.physics.frictionChip;
-    pieces.draggable({ toss: true });
+    drag(pieces);
     return pieces;
   }
 
@@ -86,14 +108,28 @@ export function chipsApi(board: Board, docs: { chips?: ChipsDoc; animations?: re
   const chips = {
     /** A stack of chips, named, at a place on the felt: chips.stack('bank', { x: 240, y: 600, value: 500 }). Made again, it is the same stack. */
     stack(name: unknown, spec: StackSpec): ChipStack | undefined {
+      if (over) return undefined;
       if (typeof name !== 'string' || !name) { log('error', 'chips.stack(name, { x, y, value }): a stack needs a name.'); return undefined; }
       const p = piecesNow();
       const old = named.get(name);
       if (old) return old;
       const values = spec.chips ?? (spec.value ? p.set.makeChange(spec.value) : []);
-      const made = p.stack({ id: name, x: spec.x, y: spec.y, chips: values, label: spec.label, sticky: spec.sticky ?? false, messy: spec.messy ?? 0.35 });
+      const made = p.stack({ id: name, x: spec.x, y: spec.y, chips: values, label: spec.label, sticky: spec.sticky ?? false, messy: spec.messy ?? 0.35, perColumn: spec.perColumn });
       named.set(name, made);
       return made;
+    },
+    /**
+     * New chips onto a stack, from nowhere - the house filling its rack, a player buying in again:
+     * chips.add('rack', { value: 2000 }), or { chips: [100, 25, 25] }.
+     */
+    add(name: unknown, spec: { chips?: number[]; value?: number }): void {
+      if (over) return;
+      const s = stackOf(name, 'chips.add');
+      if (!s) return;
+      const p = piecesNow();
+      const values = spec.chips ?? (spec.value ? p.set.makeChange(spec.value) : []);
+      for (const v of values) s.adopt(p.chip(v, { x: s.x, y: s.y }));
+      s.layout();
     },
     /** A stack by its name. */
     get: (name: string) => named.get(name),
@@ -101,23 +137,40 @@ export function chipsApi(board: Board, docs: { chips?: ChipsDoc; animations?: re
     get stacks(): Record<string, ChipStack> { return Object.fromEntries(named); },
     /** The top `count` chips of a stack (all of them, by default) moved onto another. */
     move(from: unknown, to: unknown, count?: number): Promise<void> {
+      if (over) return never();
       const a = stackOf(from, 'chips.move'), b = stackOf(to, 'chips.move');
       if (!a || !b || a.empty) return Promise.resolve();
       return piecesNow().move(count === undefined ? a : a.chips.slice(-count).reverse(), b, moveOptions());
     },
     /** An amount paid from one stack to another, making change as it must. */
     pay(from: unknown, to: unknown, amount: number): Promise<void> {
+      if (over) return never();
       const a = stackOf(from, 'chips.pay'), b = stackOf(to, 'chips.pay');
       if (!a || !b) return Promise.resolve();
+      if (!Number.isInteger(amount) || amount <= 0) { log('error', `chips.pay: ${amount} is not a whole amount to pay.`); return Promise.resolve(); }
+      if (amount > a.value) { log('error', `chips.pay: "${a.id}" holds ${a.value}, not ${amount}.`); return Promise.resolve(); }
       return piecesNow().pay(a, b, amount, moveOptions()).then(() => undefined);
     },
     /** A stack knocked over, towards a point; force 1 sends it over. */
     knock(stack: unknown, towards: { x: number; y: number }, force = 1): Promise<void> {
+      if (over) return never();
       const s = stackOf(stack, 'chips.knock');
       return s ? piecesNow().knock(s, towards, force * doc.physics.knock) : Promise.resolve();
     },
+    /**
+     * Which chips a player may move by hand: true, any (the default); false, none; a list of stack
+     * names, only chips taken from those and dropped on those - a player's own bank and betting spots.
+     * `{ throw: false }`: let go moving, chips are set down, never flicked, tossed or thrown.
+     */
+    drag(which: boolean | readonly string[], options: { throw?: boolean } = {}): void {
+      if (over) return;
+      dragFrom = which === true ? undefined : new Set(which === false ? [] : which);
+      tossing = options.throw ?? true;
+      drag(piecesNow());
+    },
     /** Every chip back in its stack's columns. */
     squareUp(stack?: unknown): void {
+      if (over) return;
       const list = stack === undefined ? [...named.values()] : [stackOf(stack, 'chips.squareUp')].filter((s): s is ChipStack => !!s);
       for (const s of list) s.squareUp(320);
     },
@@ -125,6 +178,7 @@ export function chipsApi(board: Board, docs: { chips?: ChipsDoc; animations?: re
 
   /** One of the project's animations, played on a stack, a chip, a zone or a card. Resolves when it is done. */
   function animate(target: unknown, name: unknown, options: AnimateOptions = {}): Promise<void> {
+    if (over) return never();
     const clip = clipNamed(name, 'animate(target, name)');
     const parts = partsOf(target);
     if (!clip) return Promise.resolve();
@@ -137,6 +191,7 @@ export function chipsApi(board: Board, docs: { chips?: ChipsDoc; animations?: re
    * with pauses. Answers a handle to stop() it. Stopped by a new game.
    */
   function fidget(target: unknown, names?: unknown, options: FidgetOptions = {}): { stop(): void } {
+    if (over) return { stop() {} };
     const wanted = Array.isArray(names) ? names : names === undefined ? clips.map((c) => c.name) : [names];
     const list = wanted.map((n) => clipNamed(n, 'fidget(target, names)')).filter((c): c is ClipDoc => !!c);
     if (!list.length || !partsOf(target)) {
@@ -156,10 +211,19 @@ export function chipsApi(board: Board, docs: { chips?: ChipsDoc; animations?: re
     for (const f of fidgets) f.stop();
     fidgets.clear();
     named.clear();
+    dragOff = undefined;
+    dragFrom = undefined;
+    tossing = true;
     pieces?.destroy();
     pieces = undefined;
     ChipMotion.of(board).clear();
   }
 
-  return { api: { chips, animate, fidget }, reset, destroy: reset };
+  /** The game is over: everything off the table, and nothing more done (see over). */
+  function destroy(): void {
+    over = true;
+    reset();
+  }
+
+  return { api: { chips, animate, fidget }, reset, destroy };
 }

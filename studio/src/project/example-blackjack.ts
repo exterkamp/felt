@@ -1,0 +1,793 @@
+import { CLIP_PRESETS, type ClipDoc, clipFromPreset } from './animations.js';
+import { newChips } from './chips.js';
+import { PARTICLE_PRESETS, particleFrom } from './particles.js';
+import {
+  EMPTY_SCENE, type LabelDoc, PROJECT_FORMAT, type PageDoc, type ProjectDoc, type SceneDoc, type WidgetDoc, type ZoneDoc,
+  newBuild, newDeck, newId, newLabel, newZone,
+} from './project.js';
+import { feltTheme } from './ui-theme.js';
+
+// Blackjack at a full table: you and four computer players against the
+// dealer, every bet in chips. A main bet and four side bets a seat - Perfect
+// Pairs, 21+3, Lucky Ladies, Buster - insurance and even money, doubling,
+// splitting to four hands, surrender. The computer players bet and play
+// their own ways, and fidget with their chips (the Animations tab) while
+// you think. Everything here is the project's: zones and marks on the felt,
+// a screen of buttons, decks, chips, animations, and one script.
+
+const W = 1280;
+const H = 860;
+const GOLD = '#e3c26b';
+const CREAM = '#e9dcb4';
+const FAINT = 'rgba(233, 220, 180, 0.55)';
+const SIDES = ['pairs', 'plus3', 'ladies', 'buster'] as const;
+const SIDE_CAPTION: Record<(typeof SIDES)[number], string> = { pairs: 'PAIRS', plus3: '21+3', ladies: 'LADIES', buster: 'BUST' };
+
+interface Point { x: number; y: number }
+interface SeatAt {
+  x: number; hand: Point; result: Point; main: Point; ins: Point; splits: Point[]; bank: Point; name: Point;
+  pairs: Point; plus3: Point; ladies: Point; buster: Point;
+}
+
+/** Where everything of each seat is: an arc of five, the outer ones higher, facing the dealer. */
+function seatsAt(): SeatAt[] {
+  const lift = [-60, -8, 0, -8, -60];
+  return lift.map((oy, i) => {
+    const x = 160 + i * 240;
+    const hand = { x: x - 28, y: 404 + oy };
+    return {
+      x, hand, result: { x, y: 350 + oy }, main: { x, y: 602 + oy }, ins: { x: x + 80, y: 568 + oy },
+      splits: [1, 2, 3].map((k) => ({ x: x - 92, y: hand.y + k * 30 })),
+      pairs: { x: x - 84, y: 682 + oy }, plus3: { x: x - 28, y: 682 + oy }, ladies: { x: x + 28, y: 682 + oy }, buster: { x: x + 84, y: 682 + oy },
+      bank: { x, y: 780 + oy }, name: { x, y: 834 + oy },
+    };
+  });
+}
+
+const PLAN = {
+  seats: seatsAt(),
+  rack: { x: 640, y: 96 },
+  dealer: { x: 596, y: 184 },
+};
+
+const SCRIPT = String.raw`// Blackjack at a full table: four computer players and you, against the
+// dealer, from a six-pack shoe (Outliner › Decks: three red packs, three blue).
+//
+// Every bet is chips (the Chips tab). Drag them from your bank onto a spot -
+// or tap a spot's name under it, and press +5, +25 or +100. The big circle is
+// the main bet (5 to 500); the four small ones are side bets (up to 100):
+//   PAIRS   Perfect Pairs - your first two cards a pair.
+//   21+3    your first two and the dealer's up card, as a poker hand.
+//   LADIES  Lucky Ladies - your first two make 20.
+//   BUST    Buster - the dealer busts; the more cards it took, the more it pays.
+// Insurance (even money, on a blackjack) when the dealer shows an ace. Double
+// on any first two; split pairs up to four hands - aces once, one card each;
+// surrender a first two you do not like. Blackjack pays 3 to 2, the dealer
+// stands on every 17. Paytables: the button at the top.
+//
+// The computer players bet and play their own ways - Mabel by the book,
+// Rocco on every hunch and every side bet, Dot timidly, Gus by feel - and
+// fidget with their chips (the Animations tab) while you think.
+
+// #region rules - plain functions of cards { rank: 1-13, suit }, tested on their own
+const valueOf = (c) => (c.rank === 1 ? 11 : Math.min(c.rank, 10));
+
+/** A hand's best total, aces 11 until that would bust; soft while an ace still counts 11. */
+function handTotal(cards) {
+  let total = 0;
+  let aces = 0;
+  for (const c of cards) { total += valueOf(c); if (c.rank === 1) aces++; }
+  while (total > 21 && aces) { total -= 10; aces--; }
+  return { total: total, soft: aces > 0 };
+}
+const isNatural = (cards) => cards.length === 2 && handTotal(cards).total === 21;
+const redSuit = (s) => s === 'hearts' || s === 'diamonds';
+
+/** Perfect Pairs, on the first two cards: what it pays (to 1) and why, or null. */
+function perfectPairs(a, b) {
+  if (a.rank !== b.rank) return null;
+  if (a.suit === b.suit) return { name: 'Perfect pair', pays: 25 };
+  if (redSuit(a.suit) === redSuit(b.suit)) return { name: 'Coloured pair', pays: 12 };
+  return { name: 'Mixed pair', pays: 6 };
+}
+
+/** 21+3: the first two cards and the dealer's up card, as a three-card poker hand. */
+function twentyOnePlus3(a, b, up) {
+  const cards = [a, b, up];
+  const flush = cards.every((c) => c.suit === a.suit);
+  const r = cards.map((c) => c.rank).sort((x, y) => x - y);
+  const trips = r[0] === r[2];
+  const straight = (r[1] === r[0] + 1 && r[2] === r[1] + 1) || (r[0] === 1 && r[1] === 12 && r[2] === 13);
+  if (trips && flush) return { name: 'Suited trips', pays: 100 };
+  if (straight && flush) return { name: 'Straight flush', pays: 40 };
+  if (trips) return { name: 'Three of a kind', pays: 30 };
+  if (straight) return { name: 'Straight', pays: 10 };
+  if (flush) return { name: 'Flush', pays: 5 };
+  return null;
+}
+
+/** Lucky Ladies: the first two make 20. Both queens of hearts, against a dealer blackjack, is the big one. */
+function luckyLadies(a, b, dealerNatural) {
+  if (handTotal([a, b]).total !== 20) return null;
+  const queenOfHearts = (c) => c.rank === 12 && c.suit === 'hearts';
+  if (queenOfHearts(a) && queenOfHearts(b)) {
+    return dealerNatural ? { name: 'Queens of hearts and a dealer blackjack', pays: 1000 } : { name: 'Queens of hearts', pays: 125 };
+  }
+  if (a.rank === b.rank && a.suit === b.suit) return { name: 'Matched 20', pays: 19 };
+  if (a.suit === b.suit) return { name: 'Suited 20', pays: 9 };
+  return { name: 'Any 20', pays: 4 };
+}
+
+/** Buster: the dealer busts - paid by how many cards the dealer's hand took. */
+function buster(dealer) {
+  if (handTotal(dealer).total <= 21) return null;
+  const n = dealer.length;
+  const pays = n <= 3 ? 1 : n === 4 ? 2 : n === 5 ? 4 : n === 6 ? 15 : n === 7 ? 50 : 250;
+  return { name: 'Dealer bust in ' + n + ' cards', pays: pays };
+}
+
+/**
+ * Basic strategy - six decks, the dealer standing on soft 17, doubling after a split, late surrender:
+ * 'hit', 'stand', 'double', 'split' or 'surrender', of what the hand may do (can: { double, split, surrender }).
+ */
+function basicStrategy(cards, up, can) {
+  const u = valueOf(up);
+  const { total, soft } = handTotal(cards);
+  const pair = cards.length === 2 && cards[0].rank === cards[1].rank;
+  const orDouble = (otherwise) => (can.double ? 'double' : otherwise);
+  if (can.surrender && cards.length === 2 && !soft && !(pair && cards[0].rank === 8)) {
+    if (total === 16 && u >= 9) return 'surrender';
+    if (total === 15 && u === 10) return 'surrender';
+  }
+  if (pair && can.split) {
+    const v = valueOf(cards[0]);
+    if (v === 11 || v === 8) return 'split';
+    if (v === 9 && u !== 7 && u <= 9) return 'split';
+    if ((v === 7 || v === 3 || v === 2) && u <= 7) return 'split';
+    if (v === 6 && u <= 6) return 'split';
+    if (v === 4 && (u === 5 || u === 6)) return 'split';
+  }
+  if (soft) {
+    if (total >= 19) return 'stand';
+    if (total === 18) return u >= 3 && u <= 6 ? orDouble('stand') : u <= 8 ? 'stand' : 'hit';
+    if (total === 17) return u >= 3 && u <= 6 ? orDouble('hit') : 'hit';
+    if (total >= 15) return u >= 4 && u <= 6 ? orDouble('hit') : 'hit';
+    if (total >= 13) return u >= 5 && u <= 6 ? orDouble('hit') : 'hit';
+    return 'hit';
+  }
+  if (total >= 17) return 'stand';
+  if (total >= 13) return u <= 6 ? 'stand' : 'hit';
+  if (total === 12) return u >= 4 && u <= 6 ? 'stand' : 'hit';
+  if (total === 11) return u <= 10 ? orDouble('hit') : 'hit';
+  if (total === 10) return u <= 9 ? orDouble('hit') : 'hit';
+  if (total === 9) return u >= 3 && u <= 6 ? orDouble('hit') : 'hit';
+  return 'hit';
+}
+
+/** How each kind of player plays a hand: by the book, wild, timid, or by gut. */
+function decide(style, cards, up, can) {
+  const { total, soft } = handTotal(cards);
+  const pair = cards.length === 2 && cards[0].rank === cards[1].rank;
+  if (style === 'book') return basicStrategy(cards, up, can);
+  if (style === 'wild') {
+    if (pair && can.split) return 'split';
+    if (can.double && ((total >= 9 && total <= 11) || (soft && total <= 18))) return 'double';
+    return total < 17 ? 'hit' : 'stand';
+  }
+  if (style === 'timid') {
+    if (pair && can.split && cards[0].rank === 1) return 'split';
+    if (can.surrender && total === 16 && valueOf(up) >= 10) return 'surrender';
+    return total < 12 || (soft && total < 17) ? 'hit' : 'stand';
+  }
+  if (pair && can.split && (cards[0].rank === 1 || cards[0].rank === 8)) return 'split';
+  if (can.double && (total === 10 || total === 11)) return 'double';
+  return total < 15 ? 'hit' : 'stand';
+}
+// #endregion
+
+// --- the table ---------------------------------------------------------------------
+
+const AT = __PLAN__;
+const HUMAN = 2;
+const PLAYERS = [
+  { name: 'Mabel', style: 'book', bet: 25, sides: { pairs: 0.2 }, insure: false },
+  { name: 'Rocco', style: 'wild', bet: 50, sides: { pairs: 0.8, plus3: 0.8, ladies: 0.7, buster: 0.7 }, insure: true },
+  { name: 'You', human: true },
+  { name: 'Dot', style: 'timid', bet: 10, sides: { ladies: 0.3 }, insure: true },
+  { name: 'Gus', style: 'gut', bet: 25, sides: { plus3: 0.5, buster: 0.4 }, insure: false },
+];
+/** The dealer's left first: the seat at the right of the screen. */
+const ORDER = [4, 3, 2, 1, 0];
+const SIDES = ['pairs', 'plus3', 'ladies', 'buster'];
+const SPOT_NAME = { main: 'your main bet', pairs: 'Perfect Pairs', plus3: '21+3', ladies: 'Lucky Ladies', buster: 'Buster' };
+const FIDGETS = ['twirl', 'tap', 'flip', 'cascade', 'twist', 'edgeSpin'];
+const MIN_BET = 5;
+const MAX_BET = 500;
+const MAX_SIDE = 100;
+const RACK = [].concat(Array(10).fill(500), Array(20).fill(100), Array(30).fill(25), Array(30).fill(5), Array(20).fill(1));
+const YOUR_BANK = [].concat(Array(5).fill(100), Array(16).fill(25), Array(20).fill(5));
+const THEIR_BANK = [].concat(Array(2).fill(100), Array(8).fill(25), Array(20).fill(5));
+const STALE = { stale: true };
+
+const hands = [hand0, hand1, hand2, hand3, hand4];
+const results = [res0, res1, res2, res3, res4];
+const names = [who0, who1, who2, who3, who4];
+const picks = { main: pickMain, pairs: pickPairs, plus3: pickPlus3, ladies: pickLadies, buster: pickBuster };
+const GROUPS = { bet: [chip5, chip25, chip100, clearBets, rebet, deal], play: [hit, stand, double, split, surrender], insure: [insure, noInsure] };
+
+const cardOf = (c) => ({ rank: rank(c), suit: c.card.suit });
+const cardsIn = (zone) => zone.cards.map(cardOf);
+const worth = (name) => chips.get(name)?.value ?? 0;
+const bankOf = (i) => 'bank' + i;
+const betOf = (i, k) => (k === 0 ? 'main' + i : 'split' + i + '_' + k);
+const spotsOf = (i) => ['main' + i, 'ins' + i, 'split' + i + '_1', 'split' + i + '_2', 'split' + i + '_3'].concat(SIDES.map((s) => s + i));
+
+/** This deal's: a new game ends the old one's loop at its next step. */
+let ticket = { live: false };
+/** What the player's next press answers. */
+let answer = null;
+let picked = 'main';
+let lastBets = null;
+let fidgets = [];
+/** Each seat's hands this round - { zone, bet, done, split, splitAces, doubled, surrendered, natural } - or null, sitting out. */
+let places = [];
+let phase = 'idle';
+
+async function on(t, promise) {
+  const value = await promise;
+  if (!t.live) throw STALE;
+  return value;
+}
+
+function setup() {
+  ticket.live = false;
+  const t = (ticket = { live: true });
+  press('quit');
+  stopFidgets();
+  chips.stack('rack', { x: AT.rack.x, y: AT.rack.y, chips: RACK, perColumn: 22, messy: 0.2 });
+  AT.seats.forEach((s, i) => {
+    chips.stack(bankOf(i), { x: s.bank.x, y: s.bank.y, chips: i === HUMAN ? YOUR_BANK : THEIR_BANK, perColumn: 14, messy: 0.3 });
+    chips.stack('main' + i, { x: s.main.x, y: s.main.y, messy: 0.15 });
+    chips.stack('ins' + i, { x: s.ins.x, y: s.ins.y, messy: 0.15 });
+    s.splits.forEach((at, k) => chips.stack('split' + i + '_' + (k + 1), { x: at.x, y: at.y, messy: 0.15 }));
+    for (const side of SIDES) chips.stack(side + i, { x: s[side].x, y: s[side].y, messy: 0.15 });
+    names[i].text = PLAYERS[i].name;
+    names[i].color = '${CREAM}';
+    results[i].text = '';
+  });
+  // Your chips are yours to move: your bank and your spots, set down by hand, never thrown.
+  chips.drag([bankOf(HUMAN)].concat(spotsOf(HUMAN)), { throw: false });
+  dealerTotal.text = '';
+  state.hand = 0;
+  picked = 'main';
+  lastBets = null;
+  showPick();
+  tally();
+  showButtons(null);
+  void run(t);
+}
+
+async function run(t) {
+  try {
+    for (;;) await round(t);
+  } catch (e) {
+    if (e !== STALE) log('The table stopped: ' + (e && e.stack ? e.stack : e));
+  }
+}
+
+// --- what the player presses ---------------------------------------------------------
+
+/** Shows one group of buttons - bet, play or insure - and none of the others; those listed enabled (all, if none are). */
+function showButtons(group, enabled) {
+  for (const [name, list] of Object.entries(GROUPS)) {
+    for (const b of list) {
+      b.visible = name === group;
+      b.enabled = name === group && (!enabled || enabled.includes(b));
+    }
+  }
+}
+
+/** Waits for the player: shows a group of buttons, says what to do, and answers what was pressed. */
+function ask(t, group, enabled, prompt) {
+  showButtons(group, enabled);
+  if (prompt) say(prompt);
+  return on(t, new Promise((resolve) => { answer = resolve; })).finally(() => showButtons(null));
+}
+
+/** A button's press: answers the question asked, if one is. */
+function press(what) {
+  const a = answer;
+  answer = null;
+  if (a) a(what);
+}
+
+/** Taps a spot's name: chips pressed for go there. */
+function pick(spot) {
+  picked = spot;
+  showPick();
+  if (phase === 'bet') say('Chips go on ' + SPOT_NAME[spot] + '.');
+}
+function showPick() {
+  for (const [spot, label] of Object.entries(picks)) label.color = spot === picked ? '${GOLD}' : '${FAINT}';
+}
+
+/** +5, +25, +100: a chip from your bank onto the spot picked. */
+function addChip(value) {
+  if (phase !== 'bet') return;
+  const to = picked + HUMAN;
+  const most = picked === 'main' ? MAX_BET : MAX_SIDE;
+  if (worth(to) + value > most) { say(SPOT_NAME[picked] + ' is at most ' + most + '.'); return; }
+  if (worth(bankOf(HUMAN)) < value) { say('Your bank is short of ' + value + '.'); return; }
+  void chips.pay(bankOf(HUMAN), to, value).then(tally);
+}
+
+function clearAll() {
+  if (phase !== 'bet') return;
+  for (const spot of spotsOf(HUMAN)) if (worth(spot)) void chips.move(spot, bankOf(HUMAN)).then(tally);
+  say('Bets back in your bank.');
+}
+
+function betAgain() {
+  if (phase !== 'bet' || !lastBets) return;
+  for (const [spot, amount] of Object.entries(lastBets)) {
+    const want = amount - worth(spot + HUMAN);
+    if (want > 0 && worth(bankOf(HUMAN)) >= want) void chips.pay(bankOf(HUMAN), spot + HUMAN, want).then(tally);
+  }
+}
+
+function tally() {
+  state.bank = worth(bankOf(HUMAN));
+  state.inPlay = spotsOf(HUMAN).reduce((n, s) => n + worth(s), 0);
+}
+
+// --- fidgeting -------------------------------------------------------------------------
+
+/** The computer players play with their chips while they wait for you. */
+function startFidgets() {
+  stopFidgets();
+  for (let i = 0; i < PLAYERS.length; i++) {
+    if (i !== HUMAN && chips.get(bankOf(i))?.count > 3) fidgets.push(fidget(chips.get(bankOf(i)), FIDGETS, { gap: [1400, 4600] }));
+  }
+}
+function stopFidgets() {
+  for (const f of fidgets) f.stop();
+  fidgets = [];
+}
+
+// --- a round ------------------------------------------------------------------------------
+
+async function round(t) {
+  state.hand++;
+  phase = 'bet';
+  places = PLAYERS.map(() => null);
+  for (const r of results) r.text = '';
+  dealerTotal.text = '';
+  await topUp(t);
+  await betsByComputers(t);
+  startFidgets();
+  say('Place your bets - drag chips onto a spot, or tap a spot\'s name and press +5, +25, +100 - then Deal.');
+  await ask(t, 'bet', null, '');
+  stopFidgets();
+  phase = 'deal';
+  await on(t, tidyBets());
+  if (worth('main' + HUMAN)) lastBets = Object.fromEntries(['main'].concat(SIDES).map((s) => [s, worth(s + HUMAN)]).filter((x) => x[1] > 0));
+  const playing = PLAYERS.map((_, i) => i).filter((i) => worth('main' + i) >= MIN_BET);
+  if (!playing.length) { say('Nobody has bet. Place a bet and Deal.'); phase = 'idle'; return; }
+  for (const i of playing) places[i] = { hands: [{ zone: hands[i][0], bet: betOf(i, 0), done: false }] };
+  if (shoe.size < 80) await newShoe(t);
+
+  // Two each, the dealer's left first; the dealer's second face down.
+  for (let r = 0; r < 2; r++) {
+    for (const i of ORDER) if (places[i]) await on(t, move(shoe.top, hands[i][0], { duration: 200 }));
+    await on(t, move(shoe.top, dealer, { duration: 200 }));
+    if (r === 0) await on(t, flip(dealer.top, true));
+  }
+  for (const i of playing) showHands(i);
+  showDealer();
+  const up = cardOf(dealer.cards[0]);
+
+  // The side bets on the deal: Perfect Pairs and 21+3.
+  await on(t, Promise.all(playing.map((i) => {
+    const [a, b] = cardsIn(hands[i][0]);
+    return Promise.all([side(i, 'pairs', perfectPairs(a, b)), side(i, 'plus3', twentyOnePlus3(a, b, up))]);
+  })));
+
+  // An ace showing: insurance - even money, to a blackjack.
+  if (up.rank === 1) await insurance(t, playing);
+  // The dealer peeks under an ace or a ten.
+  const dealerNatural = isNatural(cardsIn(dealer));
+  if (valueOf(up) >= 10 && dealerNatural) {
+    await on(t, flip(dealer.cards[1], true));
+    showDealer();
+    say('Dealer blackjack.');
+    banner('Dealer blackjack', 'notice');
+    await on(t, Promise.all(playing.map((i) => {
+      const [a, b] = cardsIn(hands[i][0]);
+      const h = places[i].hands[0];
+      h.done = true;
+      h.outcome = isNatural(cardsIn(h.zone)) ? 'Push' : 'Lose';
+      return Promise.all([
+        worth('ins' + i) ? pay('ins' + i, worth('ins' + i) * 2) : null,
+        side(i, 'ladies', luckyLadies(a, b, true)),
+        side(i, 'buster', null),
+        h.outcome === 'Lose' ? chips.move(h.bet, 'rack') : null,
+      ]);
+    })));
+    for (const i of playing) showHands(i);
+    await endRound(t, playing);
+    return;
+  }
+  if (valueOf(up) >= 10 || up.rank === 1) say('No dealer blackjack.');
+  await on(t, Promise.all(playing.map((i) => (worth('ins' + i) ? chips.move('ins' + i, 'rack') : null))));
+  await on(t, Promise.all(playing.map((i) => {
+    const [a, b] = cardsIn(hands[i][0]);
+    return side(i, 'ladies', luckyLadies(a, b, false));
+  })));
+
+  // Blackjacks are paid at once, 3 to 2.
+  await on(t, Promise.all(playing.map((i) => {
+    const h = places[i].hands[0];
+    if (!isNatural(cardsIn(h.zone))) return null;
+    h.done = true;
+    h.natural = true;
+    h.outcome = 'Blackjack';
+    if (i === HUMAN) banner('Blackjack!', 'callout');
+    return pay(h.bet, Math.floor(worth(h.bet) * 1.5));
+  })));
+  for (const i of playing) showHands(i);
+
+  // Each seat plays, the dealer's left first; a split hand is played when its turn comes.
+  for (const i of ORDER) {
+    if (!places[i]) continue;
+    for (let k = 0; k < places[i].hands.length; k++) await playHand(t, i, k, up);
+    names[i].color = '${CREAM}';
+  }
+
+  // The dealer: the hole card, then to 17 - if anyone is still in it, or has bet the dealer busts.
+  await on(t, flip(dealer.cards[1], true));
+  showDealer();
+  const anyone = playing.some((i) => places[i].hands.some((h) => !h.natural && !h.surrendered && handTotal(cardsIn(h.zone)).total <= 21) || worth('buster' + i));
+  while (anyone && handTotal(cardsIn(dealer)).total < 17) {
+    await on(t, wait(320));
+    await on(t, move(shoe.top, dealer, { duration: 220 }));
+    await on(t, flip(dealer.top, true));
+    showDealer();
+  }
+  await settle(t, playing);
+  await endRound(t, playing);
+}
+
+/** The computer players' bets: their own amounts, and the side bets they cannot resist. */
+async function betsByComputers(t) {
+  for (const i of ORDER) {
+    const p = PLAYERS[i];
+    if (p.human) continue;
+    const bank = worth(bankOf(i));
+    if (bank < MIN_BET) continue;
+    const swing = p.style === 'wild' ? [1, 1, 2, 3][Math.floor(random() * 4)] : random() < 0.2 ? 2 : 1;
+    const main = Math.min(MAX_BET, Math.max(MIN_BET, Math.floor(Math.min(p.bet * swing, bank) / 5) * 5));
+    await on(t, chips.pay(bankOf(i), 'main' + i, main));
+    for (const s of SIDES) {
+      const amount = p.style === 'wild' ? [5, 10, 25][Math.floor(random() * 3)] : 5;
+      if (random() < (p.sides[s] ?? 0) && worth(bankOf(i)) >= amount) await on(t, chips.pay(bankOf(i), s + i, amount));
+    }
+    await on(t, wait(120));
+  }
+}
+
+/** Bets that cannot stand go back: under the minimum (with their side bets), side bets with no main bet, over the most. */
+function tidyBets() {
+  const back = [];
+  for (let i = 0; i < PLAYERS.length; i++) {
+    const main = worth('main' + i);
+    if (main && main < MIN_BET) back.push(chips.move('main' + i, bankOf(i)));
+    for (const s of SIDES) if (worth(s + i) && main < MIN_BET) back.push(chips.move(s + i, bankOf(i)));
+    if (main > MAX_BET) back.push(chips.pay('main' + i, bankOf(i), main - MAX_BET));
+    for (const s of SIDES) if (worth(s + i) > MAX_SIDE) back.push(chips.pay(s + i, bankOf(i), worth(s + i) - MAX_SIDE));
+  }
+  if (worth('main' + HUMAN) && worth('main' + HUMAN) < MIN_BET) say('The least main bet is ' + MIN_BET + '.');
+  return Promise.all(back).then(tally);
+}
+
+/** The house's rack never runs dry: filled up when a payout would empty it. */
+function pay(to, amount) {
+  if (amount <= 0) return Promise.resolve();
+  if (worth('rack') < amount + 500) chips.add('rack', { value: Math.ceil((amount + 2000) / 500) * 500 });
+  return chips.pay('rack', to, amount);
+}
+
+/** A side bet settled: paid where it lies, or swept into the rack. */
+function side(i, spot, won) {
+  const name = spot + i;
+  const amount = worth(name);
+  if (!amount) return Promise.resolve();
+  const at = AT.seats[i][spot];
+  if (!won) return chips.move(name, 'rack');
+  float('+' + amount * won.pays, at, 'gain');
+  if (i === HUMAN) say(won.name + ' - ' + SPOT_NAME[spot] + ' pays ' + won.pays + ' to 1.');
+  return pay(name, amount * won.pays);
+}
+
+async function insurance(t, playing) {
+  for (const i of ORDER) {
+    if (!places[i] || i === HUMAN) continue;
+    const half = Math.floor(worth('main' + i) / 2);
+    if (PLAYERS[i].insure && half && worth(bankOf(i)) >= half) await on(t, chips.pay(bankOf(i), 'ins' + i, half));
+  }
+  if (!places[HUMAN]) return;
+  const half = Math.floor(worth('main' + HUMAN) / 2);
+  const even = isNatural(cardsIn(hands[HUMAN][0]));
+  if (!half || worth(bankOf(HUMAN)) < half) return;
+  insure.text = even ? 'Even money' : 'Insure ' + half;
+  startFidgets();
+  const yes = (await ask(t, 'insure', null, even ? 'The dealer shows an ace. Even money on your blackjack?' : 'The dealer shows an ace. Insurance, for ' + half + '? It pays 2 to 1.')) === 'insure';
+  stopFidgets();
+  if (yes) await on(t, chips.pay(bankOf(HUMAN), 'ins' + HUMAN, half));
+  tally();
+}
+
+/** One hand of one seat, to its end: the player's, or the computer's way. */
+async function playHand(t, i, k, up) {
+  const place = places[i];
+  const h = place.hands[k];
+  names[i].color = '${GOLD}';
+  // A hand split off gets its second card when its turn comes.
+  if (h.zone.size < 2) { await on(t, move(shoe.top, h.zone, { duration: 200 })); showHands(i); }
+  if (h.done || h.splitAces) { h.done = true; return; }
+  for (;;) {
+    const cards = cardsIn(h.zone);
+    const total = handTotal(cards).total;
+    if (total >= 21) break;
+    const two = cards.length === 2;
+    const more = worth(bankOf(i)) >= worth(h.bet);
+    const can = {
+      double: two && more,
+      split: two && cards[0].rank === cards[1].rank && more && place.hands.length < 4 && !(h.split && cards[0].rank === 1),
+      surrender: two && place.hands.length === 1,
+    };
+    let choice;
+    if (i === HUMAN) {
+      const enabled = [hit, stand];
+      if (can.double) enabled.push(double);
+      if (can.split) enabled.push(split);
+      if (can.surrender) enabled.push(surrender);
+      startFidgets();
+      choice = await ask(t, 'play', enabled, (place.hands.length > 1 ? 'Hand ' + (k + 1) + ': ' : '') + total + ' against the dealer\'s ' + (up.rank === 1 ? 'ace' : valueOf(up)) + '.');
+      stopFidgets();
+    } else {
+      await on(t, wait(420 + random() * 520));
+      choice = decide(PLAYERS[i].style, cards, up, can);
+    }
+    if (choice === 'stand') break;
+    if (choice === 'hit') { await on(t, move(shoe.top, h.zone, { duration: 220 })); showHands(i); continue; }
+    if (choice === 'double') {
+      await on(t, chips.pay(bankOf(i), h.bet, worth(h.bet)));
+      h.doubled = true;
+      await on(t, move(shoe.top, h.zone, { duration: 220 }));
+      showHands(i);
+      tally();
+      break;
+    }
+    if (choice === 'surrender') { h.surrendered = true; break; }
+    if (choice === 'split') {
+      const n = place.hands.length;
+      const aces = cards[0].rank === 1;
+      const made = { zone: hands[i][n], bet: betOf(i, n), done: false, split: true, splitAces: aces };
+      await on(t, chips.pay(bankOf(i), made.bet, worth(h.bet)));
+      await on(t, move(h.zone.top, made.zone, { duration: 220 }));
+      h.split = true;
+      h.splitAces = aces;
+      place.hands.push(made);
+      await on(t, move(shoe.top, h.zone, { duration: 220 }));
+      showHands(i);
+      tally();
+      if (aces) break;
+    }
+  }
+  h.done = true;
+  showHands(i);
+}
+
+/** Every hand against the dealer's. */
+async function settle(t, playing) {
+  const d = handTotal(cardsIn(dealer)).total;
+  const busted = d > 21;
+  await on(t, Promise.all(playing.map((i) => {
+    const moves = [side(i, 'buster', buster(cardsIn(dealer)))];
+    for (const h of places[i].hands) {
+      if (h.natural) continue;
+      const total = handTotal(cardsIn(h.zone)).total;
+      const bet = worth(h.bet);
+      if (h.surrendered) { h.outcome = 'Surrender'; moves.push(chips.pay(h.bet, 'rack', Math.floor(bet / 2))); }
+      else if (total > 21) { h.outcome = 'Bust'; moves.push(chips.move(h.bet, 'rack')); }
+      else if (busted || total > d) { h.outcome = 'Win'; moves.push(pay(h.bet, bet)); }
+      else if (total === d) h.outcome = 'Push';
+      else { h.outcome = 'Lose'; moves.push(chips.move(h.bet, 'rack')); }
+    }
+    return Promise.all(moves);
+  })));
+  for (const i of playing) showHands(i);
+  const mine = places[HUMAN];
+  if (mine) {
+    const outcomes = mine.hands.map((h) => h.outcome);
+    if (outcomes.includes('Win') || outcomes.includes('Blackjack')) { banner(busted ? 'Dealer busts - you win!' : 'You win!', 'callout'); burst(AT.seats[HUMAN].main, 'coins'); }
+    else if (outcomes.every((o) => o === 'Push')) banner('Push', 'notice');
+    else banner(outcomes.length > 1 ? outcomes.join(' · ') : outcomes[0], 'notice');
+  }
+}
+
+/** The round over: winnings and bets home to their banks, the cards to the tray. */
+async function endRound(t, playing) {
+  await on(t, wait(1300));
+  await on(t, Promise.all(PLAYERS.map((_, i) => Promise.all(spotsOf(i).filter((s) => worth(s)).map((s) => chips.move(s, bankOf(i)))))));
+  const cards = [].concat(...hands.map((zs) => zs.flatMap((z) => z.cards)), dealer.cards);
+  await on(t, move(cards, tray, { duration: 260 }));
+  tally();
+  phase = 'idle';
+}
+
+/** A computer player out of chips buys in again; so do you, at nothing. */
+async function topUp(t) {
+  for (let i = 0; i < PLAYERS.length; i++) {
+    if (worth(bankOf(i)) >= MIN_BET) continue;
+    chips.add(bankOf(i), { chips: [].concat(Array(2).fill(100), Array(8).fill(25), Array(20).fill(5)) });
+    results[i].text = i === HUMAN ? 'You buy in again: 500' : PLAYERS[i].name + ' buys in again';
+    await on(t, wait(600));
+  }
+  tally();
+}
+
+/** A fresh shoe: the used cards leave the table, six new packs are shuffled in. */
+async function newShoe(t) {
+  say('A fresh shoe…');
+  await on(t, destroy([...tray.cards, ...shoe.cards]));
+  shoe.put(shuffle([...red.fresh(), ...blue.fresh()]));
+}
+
+// --- what the table says --------------------------------------------------------------------
+
+function handText(h) {
+  const cards = cardsIn(h.zone);
+  if (!cards.length) return '';
+  const { total, soft } = handTotal(cards);
+  if (h.outcome) return h.outcome === 'Blackjack' ? 'Blackjack!' : h.outcome + (h.outcome === 'Surrender' ? '' : ' ' + total);
+  if (h.natural || isNatural(cards) && !h.split) return 'Blackjack';
+  if (total > 21) return 'Bust ' + total;
+  return (soft && total < 21 ? 'soft ' : '') + total + (h.doubled ? ' ×2' : '');
+}
+
+function showHands(i) {
+  const place = places[i];
+  results[i].text = place ? place.hands.map(handText).filter(Boolean).join('  ·  ') : '';
+}
+
+function showDealer() {
+  const up = dealer.cards.filter((c) => c.card.faceUp).map(cardOf);
+  dealerTotal.text = up.length ? 'Dealer · ' + handTotal(up).total : '';
+}
+`;
+
+/** The felt's words and shapes: the table's rules round its middle, each seat's spots and names. */
+function marks(): LabelDoc[] {
+  const mark = (o: Partial<LabelDoc> & Pick<LabelDoc, 'x' | 'y'>): LabelDoc => ({ ...newLabel(o.kind ?? 'text', o.x, o.y), ...o });
+  const ring = (at: Point, size: number, color = FAINT, stroke = 1.5) =>
+    mark({ kind: 'shape', shape: 'ellipse', x: at.x, y: at.y, width: size, height: size, stroke, color, opacity: 0.85 });
+  const out: LabelDoc[] = [
+    mark({ x: 640, y: 284, text: 'BLACKJACK PAYS 3 TO 2', size: 22, arc: -1100, spacing: 0.14, bold: true, color: GOLD }),
+    mark({ x: 640, y: 310, text: 'DEALER STANDS ON ALL 17s  ·  INSURANCE PAYS 2 TO 1', size: 12, arc: -1160, spacing: 0.1, color: CREAM }),
+    mark({ kind: 'shape', shape: 'rect', x: 640, y: 88, width: 330, height: 84, radius: 10, stroke: 1.5, color: FAINT, opacity: 0.6 }),
+    mark({ name: 'dealerTotal', x: 640, y: 244, text: '', size: 15, bold: true, color: CREAM }),
+    mark({ x: 90, y: 178, text: 'DISCARDS', size: 9, spacing: 0.2, color: FAINT }),
+    mark({ x: 1190, y: 178, text: 'SHOE', size: 9, spacing: 0.2, color: FAINT }),
+  ];
+  const pickNames: Record<string, string> = { main: 'pickMain', pairs: 'pickPairs', plus3: 'pickPlus3', ladies: 'pickLadies', buster: 'pickBuster' };
+  PLAN.seats.forEach((s, i) => {
+    const you = i === 2;
+    out.push(ring(s.main, 70, you ? GOLD : FAINT, 2));
+    out.push(ring(s.ins, 38, FAINT, 1));
+    out.push(mark({ x: s.ins.x, y: s.ins.y + 26, text: 'INS', size: 8, spacing: 0.2, color: FAINT }));
+    out.push(mark({ name: you ? pickNames['main'] : '', x: s.main.x, y: s.main.y + 46, text: 'BET', size: 10, spacing: 0.25, color: FAINT,
+      script: you ? "function onTap() {\n  pick('main');\n}\n" : '' }));
+    for (const sd of SIDES) {
+      out.push(ring(s[sd], 44));
+      out.push(mark({ name: you ? pickNames[sd] : '', x: s[sd].x, y: s[sd].y + 32, text: SIDE_CAPTION[sd], size: 10, spacing: 0.12, color: FAINT,
+        script: you ? `function onTap() {\n  pick('${sd}');\n}\n` : '' }));
+    }
+    out.push(mark({ name: `res${i}`, x: s.result.x, y: s.result.y, text: '', size: 13, bold: true, color: CREAM }));
+    out.push(mark({ name: `who${i}`, x: s.name.x, y: s.name.y, text: '', size: 14, bold: true, color: CREAM, font: 'display' }));
+  });
+  return out;
+}
+
+function zones(): ZoneDoc[] {
+  const zone = (o: Partial<ZoneDoc> & Pick<ZoneDoc, 'id' | 'kind' | 'x' | 'y'>): ZoneDoc => ({ ...newZone(EMPTY_SCENE, o.kind, o.x, o.y), ...o });
+  return [
+    zone({ id: 'shoe', kind: 'pile', x: 1190, y: 110, facing: 'down', drag: 'none', outline: true }),
+    zone({ id: 'tray', kind: 'pile', x: 90, y: 110, facing: 'down', drag: 'none', outline: true }),
+    zone({ id: 'dealer', kind: 'pile', x: PLAN.dealer.x, y: PLAN.dealer.y, facing: 'keep', drag: 'none', fan: 'right', step: 28, outline: false }),
+    ...PLAN.seats.map((s, i) => zone({
+      id: `hand${i}`, kind: 'pile', x: s.hand.x, y: s.hand.y, repeat: 4, gapX: 0, gapY: 30,
+      facing: 'up', drag: 'none', fan: 'right', step: 20, outline: false, mirrors: false,
+    })),
+  ];
+}
+
+function screen(paytables: string): WidgetDoc[] {
+  const w = (o: Partial<WidgetDoc> & Pick<WidgetDoc, 'name' | 'kind' | 'dock'>): WidgetDoc => ({
+    id: newId('w'), text: '', value: '', style: o.kind === 'stat' ? 'stat' : o.kind === 'button' ? 'primary' : 'body', accent: '', option: '',
+    stats: [], columns: 'both', onRise: '', onFall: '', action: '', script: '', ...o,
+  });
+  const button = (name: string, text: string, call: string, style = 'primary') =>
+    w({ name, kind: 'button', style, dock: 'bottom', text, script: `function onPress() {\n  ${call};\n}\n` });
+  return [
+    w({ name: 'bankStat', kind: 'stat', dock: 'top-left', text: 'Bank', value: '{state.bank ?? 0}', accent: '#7fd18b', onRise: 'gain', onFall: 'loss' }),
+    w({ name: 'betStat', kind: 'stat', dock: 'top-left', text: 'Bet', value: '{state.inPlay ?? 0}', accent: '#ffd166' }),
+    w({ name: 'handStat', kind: 'stat', dock: 'top-right', text: 'Hand', value: '{state.hand ?? 0}', accent: '#e9dcb4' }),
+    w({ name: 'shoeStat', kind: 'stat', dock: 'top-right', text: 'Shoe', value: '{shoe.size}', accent: '#9cc7ff' }),
+    w({ name: 'payButton', kind: 'button', style: 'compact', dock: 'top-right', text: 'Paytables', action: `show:${paytables}` }),
+    button('chip5', '+5', 'addChip(5)', 'secondary'), button('chip25', '+25', 'addChip(25)', 'secondary'), button('chip100', '+100', 'addChip(100)', 'secondary'),
+    button('clearBets', 'Clear', 'clearAll()', 'secondary'), button('rebet', 'Rebet', 'betAgain()', 'secondary'), button('deal', 'Deal', "press('deal')"),
+    button('hit', 'Hit', "press('hit')"), button('stand', 'Stand', "press('stand')"), button('double', 'Double', "press('double')", 'secondary'),
+    button('split', 'Split', "press('split')", 'secondary'), button('surrender', 'Surrender', "press('surrender')", 'secondary'),
+    button('insure', 'Insure', "press('insure')"), button('noInsure', 'No thanks', "press('no')", 'secondary'),
+  ];
+}
+
+function paytablesPage(): PageDoc {
+  const w = (o: Partial<WidgetDoc> & Pick<WidgetDoc, 'name' | 'kind' | 'dock'>): WidgetDoc => ({
+    id: newId('w'), text: '', value: '', style: 'body', accent: '', option: '', stats: [], columns: 'both', onRise: '', onFall: '', action: '', script: '', ...o,
+  });
+  return {
+    id: newId('g'), name: 'paytables', backdrop: 'dim', color: '#0d2b20', links: [], script: '',
+    widgets: [
+      w({ name: 'title', kind: 'text', style: 'title', dock: 'center', text: 'Paytables' }),
+      w({ name: 'main', kind: 'text', dock: 'center', text: 'Blackjack 3 to 2 · a win 1 to 1 · insurance 2 to 1 · surrender returns half. Main bet 5 to 500, side bets up to 100.' }),
+      w({ name: 'pairs', kind: 'text', dock: 'center', text: 'Perfect Pairs - perfect pair 25 · coloured pair 12 · mixed pair 6.' }),
+      w({ name: 'plus3', kind: 'text', dock: 'center', text: '21+3 - suited trips 100 · straight flush 40 · three of a kind 30 · straight 10 · flush 5.' }),
+      w({ name: 'ladies', kind: 'text', dock: 'center', text: 'Lucky Ladies - queens of hearts with a dealer blackjack 1000 · queens of hearts 125 · matched 20 19 · suited 20 9 · any 20 4.' }),
+      w({ name: 'buster', kind: 'text', dock: 'center', text: 'Buster - the dealer busts in 3 cards 1 · 4: 2 · 5: 4 · 6: 15 · 7: 50 · 8 or more: 250.' }),
+      w({ name: 'back', kind: 'button', style: 'primary', dock: 'center', text: 'Back to the table', action: 'close' }),
+    ],
+  };
+}
+
+/** The Blackjack example: a whole table of players, and every bet there is. */
+export function blackjack(): ProjectDoc {
+  const now = Date.now();
+  const paytables = paytablesPage();
+  const scene: SceneDoc = {
+    id: newId('s'),
+    name: 'Table',
+    board: { width: W, height: H, background: '#14532d' },
+    zones: zones(),
+    labels: marks(),
+    buttons: [],
+    hud: screen(paytables.id),
+    hudLayout: 'around',
+    wonPage: '',
+    firstSeat: '', phases: [],
+    viewer: 'turn',
+    links: [],
+    mirror: { option: '', value: '' },
+    seats: [],
+    decks: [
+      { ...newDeck(), id: 'red', packs: 3, startsIn: 'shoe', back: '#8b1e2d', theme: 'casino' },
+      { ...newDeck(), id: 'blue', packs: 3, startsIn: 'shoe', back: '#1e3f8b', theme: 'casino' },
+    ],
+    tutorials: [],
+    script: SCRIPT.replace('__PLAN__', JSON.stringify(PLAN)),
+  };
+  const chips = newChips();
+  const size = { diameter: chips.diameter, thickness: chips.diameter * chips.thickness };
+  const animations: ClipDoc[] = ['twirl', 'tap', 'flip', 'cascade', 'twist', 'edgeSpin']
+    .map((id) => clipFromPreset(CLIP_PRESETS.find((p) => p.id === id)!, newId('an'), size));
+  const build = { ...newBuild('Blackjack'), undoKeys: false };
+  return {
+    format: PROJECT_FORMAT, id: newId('p'), name: 'Blackjack', created: now, updated: now, start: scene.id, scenes: [scene],
+    pages: [paytables], startPage: '', flow: {}, build, theme: feltTheme(), options: [], stats: [], chips, animations,
+    particles: [particleFrom(PARTICLE_PRESETS.find((p) => p.name === 'coins')!, [], newId('fx'))],
+  };
+}
+
+/** The rules region of the script, alone: for tests. */
+export const BLACKJACK_RULES = SCRIPT.slice(SCRIPT.indexOf('// #region rules'), SCRIPT.indexOf('// #endregion'));

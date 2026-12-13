@@ -532,6 +532,20 @@ are the parts), a chip, a zone (its cards) or a card; and
 `fidget(target, ['twirl', 'flip'], { gap })` plays clips at random with pauses
 until its handle is `stop()`ped - the computer players waiting their turn.
 Chips are not undone, and a new game clears them (`src/runtime/chips-api.ts`).
+`chips.drag(['bank2', 'main2'], { throw: false })` says which stacks a player
+may move chips between by hand (none: `false`); `chips.add('rack', { value })`
+puts new chips on a stack - the house filling its rack, a player buying in.
+The **Blackjack** example is a whole table on it: you and four computer
+players - one by the book, one wild, one timid, one by gut - every bet in
+chips: a main bet and Perfect Pairs, 21+3, Lucky Ladies and Buster side bets,
+insurance and even money, doubling, splitting to four hands (aces once),
+late surrender; blackjack 3 to 2, the dealer standing on all 17s. Bet by
+dragging chips onto a spot, or by tapping a spot's name and pressing +5,
++25, +100. The computers fidget with their chips while you decide. Its rules
+- totals, the side bets' paytables, basic strategy - are a region of plain
+functions at the top of its script, tested on their own
+(`project/blackjack.spec.ts`).
+
 The **Chip Tricks** example shows it all off: three players fidgeting, and a
 button for every trick on your own stack and on a row of cards.
 

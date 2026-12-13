@@ -5,6 +5,9 @@ import {
 } from './project.js';
 import { newChips } from './chips.js';
 import { chipTricks } from './example-chip-tricks.js';
+import { blackjack } from './example-blackjack.js';
+
+export { blackjack };
 import { type ExtraDoc, type FaceDoc, type RankDoc, faceKey, newFace } from './deck.js';
 import { PARTICLE_PRESETS, particleFrom } from './particles.js';
 import type { StatDoc } from './stats.js';
@@ -588,165 +591,8 @@ export function crazyEights(): ProjectDoc {
   return { format: PROJECT_FORMAT, chips: newChips(), animations: [], id: newId('p'), name: 'Crazy Eights', created: now, updated: now, start: scene.id, scenes: [scene], pages: [], startPage: '', flow: {}, build: newBuild('Crazy Eights'), theme: feltTheme(), options: [], particles: [], stats };
 }
 
-const BLACKJACK_SCRIPT = `// Blackjack against the dealer, from a six-pack shoe: three red-backed
-// packs and three blue (Outliner › Decks - both start in the shoe, and are
-// shuffled together). Get closer to 21 than the dealer without going over;
-// the dealer draws to 16 and stands on 17. When the shoe runs low, the used
-// cards are taken out of play and a fresh shoe is spawned.
-//
-// The screen's buttons (Outliner › Screen) call hitMe(), standUp() and
-// dealHand() here; its stats show the record and the shoe by themselves.
-
-const value = (c) => Math.min(rank(c), 10) + (rank(c) === 1 ? 10 : 0);
-
-/** A hand's best total, counting only the cards turned up: aces are 11 until that would bust. */
-function total(zone) {
-  let sum = 0;
-  let aces = 0;
-  for (const c of zone.cards) {
-    if (!c.card.faceUp) continue;
-    sum += value(c);
-    if (rank(c) === 1) aces++;
-  }
-  while (sum > 21 && aces) { sum -= 10; aces--; }
-  return sum;
-}
-
-function show() {
-  playerTotal.text = player.size ? \`You · \${total(player)}\` : '';
-  dealerTotal.text = dealer.size ? \`Dealer · \${total(dealer)}\` : '';
-}
-
-/** While a hand is on: Hit and Stand. Between hands: Deal. While cards fly: nothing. */
-function playing(on) {
-  hit.enabled = on;
-  stand.enabled = on;
-  again.enabled = !on;
-}
-function busy() {
-  hit.enabled = stand.enabled = again.enabled = false;
-}
-
-async function setup() {
-  state.won = 0;
-  state.lost = 0;
-  state.pushed = 0;
-  await dealHand();
-}
-
-/** A fresh shoe: the used cards leave the table, and six new packs are spawned. */
-async function newShoe() {
-  say('A fresh shoe…');
-  await destroy([...tray.cards, ...shoe.cards]);
-  shoe.put(shuffle([...red.fresh(), ...blue.fresh()]));
-  show();
-}
-
-async function dealHand() {
-  busy();
-  if (player.size || dealer.size) await move([...player.cards, ...dealer.cards], tray, { duration: 220 });
-  if (shoe.size < 20) await newShoe();
-  // Two each; the dealer's second face down.
-  await move(shoe.top, player);
-  await move(shoe.top, dealer);
-  await flip(dealer.top, true);
-  await move(shoe.top, player);
-  await move(shoe.top, dealer);
-  show();
-  if (total(player) === 21) { await standUp(); return; }
-  playing(true);
-  say('Hit or stand?');
-}
-
-async function hitMe() {
-  busy();
-  await move(shoe.top, player);
-  show();
-  if (total(player) > 21) await standUp();
-  else playing(true);
-}
-
-/** The dealer turns the hole card, draws to 17, and the hand is settled. */
-async function standUp() {
-  busy(); // not till the hand is settled
-  await flip(dealer.cards[1], true);
-  show();
-  const mine = total(player);
-  if (mine <= 21) {
-    while (total(dealer) < 17) {
-      await wait(250);
-      await move(shoe.top, dealer);
-      await flip(dealer.top, true);
-      show();
-    }
-  }
-  const theirs = total(dealer);
-  // The record's stats float their own "+1" (On Rise); the hand's end is a call-out over the table.
-  if (mine > 21) { state.lost++; say(\`Bust with \${mine}.\`); banner('Bust!', 'callout'); }
-  else if (theirs > 21 || mine > theirs) { state.won++; say(\`You win, \${mine} to \${theirs}.\`); banner('You win!', 'callout'); glow(player, 'flash'); burst(player, 'coins'); }
-  else if (mine === theirs) { state.pushed++; say(\`Push at \${mine}.\`); banner('Push', 'notice'); }
-  else { state.lost++; say(\`Dealer wins, \${theirs} to \${mine}.\`); banner('Dealer wins', 'notice'); }
-  show();
-  again.enabled = true;
-}
-`;
 
 /** Blackjack: two decks with their own backs in one shoe, spawned fresh when it runs low. */
-export function blackjack(): ProjectDoc {
-  const now = Date.now();
-  const button = (name: string, text: string, call: string, style = 'primary') => widget({
-    name, kind: 'button', style, dock: 'bottom', text, script: `function onPress() {\n  ${call}();\n}\n`,
-  });
-  const gold = '#d4a93c';
-  const scene: SceneDoc = {
-    id: newId('s'),
-    name: 'Table',
-    board: { width: 480, height: 720, background: '#14532d' },
-    zones: [
-      zone({ id: 'shoe', kind: 'pile', x: 420, y: 80, facing: 'down', drag: 'none', label: 'Shoe' }),
-      zone({ id: 'tray', kind: 'pile', x: 60, y: 80, facing: 'down', drag: 'none', label: 'Discards' }),
-      zone({ id: 'dealer', kind: 'pile', x: 150, y: 225, facing: 'keep', drag: 'none', fan: 'right', step: 34, outline: false }),
-      zone({ id: 'player', kind: 'pile', x: 150, y: 505, facing: 'up', drag: 'none', fan: 'right', step: 34, outline: false }),
-    ],
-    // A casino layout: the rules printed round the table in curves, the insurance band, a betting circle.
-    labels: [
-      mark({ x: 240, y: 330, text: 'BLACKJACK PAYS 3 TO 2', size: 17, arc: -360, spacing: 0.12, bold: true, color: gold }),
-      mark({ x: 240, y: 357, text: 'DEALER MUST STAND ON 17 AND DRAW TO 16', size: 10.5, arc: -380, spacing: 0.08, color: '#e9dcb4' }),
-      mark({ kind: 'shape', shape: 'rect', x: 240, y: 396, width: 330, height: 26, radius: 13, stroke: 1.5, color: gold }),
-      mark({ x: 240, y: 397, text: 'INSURANCE PAYS 2 TO 1', size: 10, spacing: 0.2, color: gold }),
-      mark({ kind: 'shape', shape: 'ellipse', x: 240, y: 615, width: 64, height: 64, stroke: 2, color: '#e9dcb4', opacity: 0.6 }),
-      mark({ kind: 'shape', shape: 'line', x: 240, y: 140, width: 420, stroke: 1, color: '#2f7a4f' }),
-      mark({ name: 'dealerTotal', x: 240, y: 163, text: '', size: 14, color: '#f3e3b0' }),
-      mark({ name: 'playerTotal', x: 240, y: 442, text: '', size: 14, color: '#f3e3b0' }),
-    ],
-    buttons: [],
-    hudLayout: 'around' as const,
-    wonPage: '',
-    firstSeat: '', phases: [],
-    viewer: 'turn',
-    links: [],
-    mirror: { option: '', value: '' },
-    hud: [
-      widget({ name: 'wins', kind: 'stat', style: 'stat', accent: '#7fd18b', dock: 'top-left', text: 'Won', value: '{state.won ?? 0}', onRise: 'gain' }),
-      widget({ name: 'losses', kind: 'stat', style: 'stat', accent: '#ff8a80', dock: 'top-left', text: 'Lost', value: '{state.lost ?? 0}', onRise: 'loss' }),
-      widget({ name: 'pushes', kind: 'stat', style: 'stat', accent: '#e9dcb4', dock: 'top-left', text: 'Push', value: '{state.pushed ?? 0}', onRise: 'gain' }),
-      widget({ name: 'shoeLeft', kind: 'stat', style: 'stat', accent: '#9cc7ff', dock: 'top-right', text: 'Shoe', value: '{shoe.size}' }),
-      button('hit', 'Hit', 'hitMe'), button('stand', 'Stand', 'standUp'), button('again', 'Deal', 'dealHand', 'secondary'),
-    ],
-    seats: [],
-    decks: [
-      {
-        ...newDeck(), id: 'red', packs: 3, startsIn: 'shoe', back: '#8b1e2d', theme: 'casino',
-        script: '// Should the shoe ever run dry mid-hand, a fresh one.\nfunction onEmpty(zone) {\n  newShoe();\n}\n',
-      },
-      { ...newDeck(), id: 'blue', packs: 3, startsIn: 'shoe', back: '#1e3f8b', theme: 'casino' },
-    ],
-    tutorials: [],
-    script: BLACKJACK_SCRIPT,
-  };
-  return { format: PROJECT_FORMAT, chips: newChips(), animations: [], id: newId('p'), name: 'Blackjack', created: now, updated: now, start: scene.id, scenes: [scene], pages: [], startPage: '', flow: {}, build: newBuild('Blackjack'), theme: feltTheme(), options: [], stats: [],
-    particles: [particleFrom(PARTICLE_PRESETS.find((p) => p.name === 'coins')!, [], newId('fx'))] };
-}
 
 const FISH_SCRIPT = `// Go Fish: you against the computer. On your turn, tap a card in your hand
 // to ask for that rank. If the computer has any, it hands them all over and
@@ -1891,7 +1737,7 @@ export const EXAMPLES: { id: string; name: string; blurb: string; make: () => Pr
   },
   {
     id: 'blackjack', name: 'Blackjack',
-    blurb: 'A six-pack shoe of red and blue decks, spawned fresh when it runs low.', make: blackjack,
+    blurb: 'A whole table: four computer players and you, every bet in chips - Perfect Pairs, 21+3, Lucky Ladies, Buster, insurance - doubling, splitting to four hands, surrender.', make: blackjack,
   },
   {
     id: 'prism', name: 'Prism',

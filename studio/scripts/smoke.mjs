@@ -1307,7 +1307,7 @@ check(ta.who === 'you' && ta.count === 2 && ta.round === 1 && ta.d0 === 1 && ta.
   `again: your turn once more, no new round; reverse turns the order round; a phase not declared is an error said (${JSON.stringify(ta)})`);
 await clickText('Stop', '.toolbar button');
 
-console.log('\nBlackjack: two decks, spawn and destroy');
+console.log('\nBlackjack: a whole table, every bet in chips');
 await clickText('Stop', '.toolbar button');
 await sleep(600);
 await send('Page.navigate', { url: `${host}/` });
@@ -1319,12 +1319,13 @@ await sleep(200);
 await clickText('Make a Copy');
 check(await until(`__editor?.store.project()?.name === 'Blackjack' && !!__editor.viewport()?.board`, 8000), 'Blackjack opens in the editor');
 check(await evaluate(`__editor.store.scene().decks.map((d) => d.id + ':' + d.packs + ':' + d.startsIn).join(' ') === 'red:3:shoe blue:3:shoe'`), 'two decks, three packs each, both starting in the shoe');
+check(await evaluate(`__editor.store.scene().zones.filter((z) => /^hand[0-9]$/.test(z.id) && z.repeat === 4).length === 5`), 'five seats, each a hand that splits to four');
 await evaluate(`__editor.store.select({ kind: 'deck', id: 'blue' })`);
 await sleep(2500);
 await shot('14-blackjack-deck');
 // The layout: the felt's designs and the screen over it.
 await evaluate(`window.hudButton = (text) => [...document.querySelectorAll('.felt-hud__button')].find((b) => b.textContent.trim() === text)`);
-check(await until(`document.querySelectorAll('.felt-hud.edit .felt-hud__w').length === 7`, 3000), 'the editor shows the screen\'s seven widgets over the viewport');
+check(await until(`document.querySelectorAll('.felt-hud.edit .felt-hud__w').length === 18`, 3000), 'the editor shows the screen\'s eighteen widgets over the viewport');
 check(await evaluate(`parseFloat(getComputedStyle(document.querySelector('app-scene-viewport .stage')).paddingTop) > 20`), 'laid out around the table: the stage keeps room for the top row');
 check(await evaluate(`__editor.store.scene().labels.filter((l) => l.kind === 'text' && l.arc).length === 2`), 'the rules are printed round the table in curves');
 await evaluate(`document.querySelector('.felt-hud__stat').click()`);
@@ -1336,7 +1337,7 @@ check(await until(`__editor.store.label()?.kind === 'shape' && !!document.queryS
 await evaluate(`(() => { const s = document.querySelector('#m-shape'); s.value = 'ellipse'; s.dispatchEvent(new Event('change', { bubbles: true })); })()`);
 await evaluate(`__editor.store.moveSelected(100, 100, true)`);
 await evaluate(`document.querySelector('button[title="Centre across the table"]').click()`);
-check(await until(`__editor.store.label().shape === 'ellipse' && __editor.store.label().x === 240`, 3000), 'made an ellipse, and centred across the table');
+check(await until(`__editor.store.label().shape === 'ellipse' && __editor.store.label().x === 640`, 3000), 'made an ellipse, and centred across the table');
 await evaluate(`document.querySelector('button[title^="Send to the back"]').click()`);
 check(await until(`__editor.store.scene().labels[0].kind === 'shape' && __editor.store.scene().labels[0].shape === 'ellipse'`, 3000), 'sent to the back of the stack');
 await evaluate(`__editor.store.removeSelected()`);
@@ -1352,66 +1353,83 @@ await shot('14a-blackjack-layout');
 
 await clickText('Play', '.toolbar button');
 const bg = `__editor.viewport().session().game`;
-// Two each from a six-pack shoe (a natural settles at once, the dealer drawing on: fewer than 308 then).
-check(await until(`${bg}.zones.player.size === 2 && ${bg}.zones.dealer.size >= 2 && ${bg}.zones.shoe.size <= 308 && ${bg}.zones.shoe.size >= 300 && !${bg}.table.busy`, 15000),
-  'a six-pack shoe, shuffled: two cards each, the rest in the shoe');
-// About one deal in twenty is a natural 21, settled at once - no hand left to play. The checks below want one: deal again.
-const settled = `${bg}.state.won + ${bg}.state.lost + ${bg}.state.pushed`;
-for (let i = 0; i < 6 && await evaluate(`${settled} > 0`); i++) {
-  await evaluate(`__editor.viewport().session().newGame()`);
-  await until(`${bg}.zones.player.size === 2 && ${bg}.zones.dealer.size === 2 && !${bg}.table.busy`, 15000);
-  await sleep(600);
+/** A tap on the board in play, at a board point: on its own canvas, whatever other boards the page shows. */
+const tapTable = async (bx, by) => {
+  const at = await evaluate(`(() => { const b = __editor.viewport().board; const r = b.canvas.getBoundingClientRect();
+    return { x: r.left + ${bx} / b.width * r.width, y: r.top + ${by} / b.height * r.height }; })()`);
+  await mouse('mouseMoved', at.x, at.y);
+  await mouse('mousePressed', at.x, at.y);
+  await sleep(40);
+  await mouse('mouseReleased', at.x, at.y);
+};
+const bjShown = (text) => `!!hudButton(${JSON.stringify(text)}) && !!hudButton(${JSON.stringify(text)}).offsetParent && !hudButton(${JSON.stringify(text)}).disabled`;
+const bjWorth = (name) => `(${bg}.chips.get(${JSON.stringify(name)})?.value ?? 0)`;
+check(await until(`${bjShown('Deal')} && ${bjWorth('main0')} > 0 && ${bjWorth('main4')} > 0`, 60000),
+  'the computers bet first - chips from their banks onto their spots - and then it is yours to bet: Deal');
+check(await evaluate(`${bg}.zones.shoe.size === 312 && ${bjWorth('bank2')} === 1000 && ${bjWorth('rack')} > 5000`), 'a six-pack shoe, a bank of 1000 in chips, the house\'s rack');
+// A bet: +25 and +5 on the main bet; a side bet's name tapped, and +5 on it.
+await evaluate(`hudButton('+25').click()`);
+await evaluate(`hudButton('+5').click()`);
+const pairsAt = await evaluate(`(() => { const l = __editor.store.scene().labels.find((x) => x.name === 'pickPairs'); return { x: l.x, y: l.y }; })()`);
+// Tapped until the table says so: a tap in a busy headless browser is sometimes lost before the page sees it.
+for (let i = 0; i < 3 && !await evaluate(`/Perfect Pairs/.test(document.querySelector('output.status')?.textContent ?? '')`); i++) {
+  await tapTable(pairsAt.x, pairsAt.y);
+  await until(`/Perfect Pairs/.test(document.querySelector('output.status')?.textContent ?? '')`, 3000);
 }
-const mix = await evaluate(`(() => { const top = ${bg}.zones.shoe.cards.slice(-40).map((c) => c.card.deck); return { red: top.filter((d) => d === 'red').length, blue: top.filter((d) => d === 'blue').length }; })()`);
-const statsNow = `[...document.querySelectorAll('.felt-hud:not(.felt-page) .felt-hud__stat')].map((w) => w.querySelector('.cap').textContent + '=' + w.querySelector('.val').textContent).sort().join(' ')`;
-const statsOk = await until(`${statsNow} === 'Lost=0 Push=0 Score=616 Shoe=308 Won=0'`, 5000);
-if (!statsOk) console.log('    stats:', await evaluate(statsNow), '| huds:', await evaluate(`document.querySelectorAll('.felt-hud').length`));
-check(statsOk,
-  'the screen\'s stats show their live values: won, lost, pushed, the shoe, and the new one (308 × 2)');
-check(mix.red > 5 && mix.blue > 5, `the red and blue decks are shuffled together (${JSON.stringify(mix)} of the top 40)`);
-await sleep(900);
-await shot('15-blackjack-deal');
-const dealState = `[...document.querySelectorAll('.felt-hud__button')].map((b) => b.textContent.trim() + (b.disabled ? '-' : '+')).join(' ')`;
-const dealOk = await until(`hudButton('Deal').disabled && !hudButton('Stand').disabled`, 3000);
-if (!dealOk) console.log('    buttons:', await evaluate(dealState));
-check(dealOk, 'on the screen, Deal is disabled while a hand is on; Stand is not');
-await recordFx();
-await evaluate(`hudButton('Stand').click()`);
-check(await until(`${bg}.state.won + ${bg}.state.lost + ${bg}.state.pushed === 1 && !${bg}.table.busy`, 10000), 'Stand: the dealer plays and the hand is settled');
-const handFx = JSON.parse(await evaluate(`JSON.stringify(window.__fx.slice(-6))`));
-const call = handFx.find((f) => f.cls === 'felt-toast');
-check(!!call && /You win!|Bust!|Push|Dealer wins/.test(call.text) && handFx.some((f) => f.cls === 'felt-hud__float' && f.text === '+1'),
-  `and says so: a banner over the table ("${call?.text}") and the record's stat floats "+1"`);
-await shot('16-blackjack-effects');
-check(await until(`[...document.querySelectorAll('.felt-hud__stat')].filter((w) => /Won|Lost|Push/.test(w.textContent)).map((w) => +w.querySelector('.val').textContent).reduce((a, b) => a + b) === 1`, 3000),
-  'and the screen\'s record shows it, by its templates alone');
-// Run the shoe low, then Deal: the used cards are destroyed and a fresh shoe spawned.
-await evaluate(`(async () => { const g = ${bg}; await g.table.move(g.zones.shoe.cards.slice(0, -10), g.zones.tray, { instant: true }); })()`);
-await sleep(400);
-await evaluate(`hudButton('Deal').click()`);
-check(await until(`(() => { const g = ${bg}; const cards = g.table.cards;
-  return cards.length === 312 && cards.every((c) => c.card.id.includes('#')) && g.zones.player.size === 2 && !g.table.busy; })()`, 15000),
-  'a low shoe is replaced: the old 312 cards destroyed, 312 new ones spawned (ids with #) and dealt from');
-await until(`${bg}.zones.shoe.size === 308 && !${bg}.table.busy`, 5000);
-await sleep(1500);
-await shot('16-blackjack-fresh-shoe');
-const back = await evaluate(`(async () => { const g = ${bg};
-  const now = () => ({ cards: g.table.cards.length, spawned: g.table.cards.filter((c) => c.card.id.includes('#')).length });
-  const seen = [];
-  // Back past the spawn (an empty table: the old cards were destroyed), then past the destroy.
-  for (let i = 0; i < 60 && !(now().spawned === 0 && now().cards === 312); i++) {
-    if (!(await g.undo())) await new Promise((r) => setTimeout(r, 100));
-    const n = now();
-    if (!seen.length || seen[seen.length - 1].cards !== n.cards) seen.push(n);
+await evaluate(`hudButton('+5').click()`);
+check(await until(`${bjWorth('main2')} === 30 && ${bjWorth('pairs2')} === 5 && ${bjWorth('bank2')} === 965 && ${bg}.state.inPlay === 35`, 5000),
+  'chips pressed go to the spot picked: 30 on the main bet, 5 on Perfect Pairs (tapped by its name), 965 left');
+await shot('15-blackjack-bets');
+// The shoe stacked for a pair of eights against a dealer ace: Perfect Pairs, insurance, a split.
+const stackShoe = (draws) => evaluate(`(async () => { const g = ${bg}; const shoe = g.zones.shoe;
+  const want = ${JSON.stringify(draws)};
+  const picked = [];
+  for (const w of want) {
+    const c = w ? shoe.cards.find((x) => !picked.includes(x) && x.card.suit === w[1] && x.card.rank === w[0]) : shoe.cards.find((x) => !picked.includes(x) && !want.some((v) => v && v[0] === x.card.rank));
+    picked.push(c);
   }
-  return { ...now(), seen }; })()`);
-// The Deal press - the old cards destroyed, a fresh shoe spawned, the deal - is one action: one undo, no stop between.
-check(back.cards === 312 && back.spawned === 0 && back.seen.length === 1,
-  `one Undo takes back the whole Deal: the spawned shoe goes and the destroyed cards return together (${JSON.stringify(back.seen)})`);
-const again = await evaluate(`(async () => { const g = ${bg};
-  for (let i = 0; i < 60 && g.history.canRedo; i++) await g.redo();
-  return { cards: g.table.cards.length, spawned: g.table.cards.filter((c) => c.card.id.includes('#')).length }; })()`);
-check(again.cards === 312 && again.spawned === 312, `redo spawns them again, by the same ids (${JSON.stringify(again)})`);
+  await g.table.move(picked, g.zones.tray, { instant: true });
+  shoe.put([...picked].reverse());
+  return picked.map((c) => c.card.rank + c.card.suit[0]).join(' '); })()`);
+// Draws: seats 4, 3, you, 1, 0, the dealer's up card; again; the dealer's hole card.
+const pairDraws = [null, null, ['8', 'spades'], null, null, ['A', 'clubs'], null, null, ['8', 'diamonds'], null, null, ['9', 'hearts']];
+const stacked = await stackShoe(pairDraws);
+await evaluate(`hudButton('Deal').click()`);
+check(await until(`${bjShown('No thanks')}`, 90000), `the dealer shows an ace: insurance is offered (${stacked})`);
+check(await evaluate(`${bjWorth('pairs2')} === 35`), 'and Perfect Pairs has paid on the deal: a mixed pair, 6 to 1 on 5');
+await shot('16-blackjack-insurance');
+await evaluate(`hudButton('No thanks').click()`);
+check(await until(`${bjShown('Split')} && ${bjShown('Hit')}`, 90000), 'no dealer blackjack, the computers to your right play, and your pair can split');
+await evaluate(`hudButton('Split').click()`);
+check(await until(`${bg}.zones.hand2[1].size === 1 && ${bg}.zones.hand2[0].size === 2 && ${bjWorth('split2_1')} === 30 && ${bjShown('Stand')}`, 15000),
+  'split: the second eight moved to a hand of its own, its own bet beside it; the first played on');
+await shot('16a-blackjack-split');
+await evaluate(`hudButton('Stand').click()`);
+await until(`${bjShown('Stand')}`, 60000);
+await evaluate(`hudButton('Stand').click()`);
+check(await until(`${bjShown('Deal')} && ${bjWorth('main2')} === 0 && ${bjWorth('split2_1')} === 0 && ${bg}.zones.dealer.size === 0`, 150000),
+  'both hands stood: the rest play, the dealer draws, the hands are settled and the chips go home');
+await shot('16b-blackjack-settled');
+// A dealer blackjack, insured: the insurance pays 2 to 1, the main bet is lost - and you are where you began.
+await evaluate(`hudButton('Clear').click()`);
+await until(`${bjWorth('main2')} === 0 && ${bjWorth('pairs2')} === 0`, 5000);
+const tappedMain = await evaluate(`(() => { const l = __editor.store.scene().labels.find((x) => x.name === 'pickMain'); return { x: l.x, y: l.y }; })()`);
+for (let i = 0; i < 3 && !await evaluate(`/your main bet/.test(document.querySelector('output.status')?.textContent ?? '')`); i++) {
+  await tapTable(tappedMain.x, tappedMain.y);
+  await until(`/your main bet/.test(document.querySelector('output.status')?.textContent ?? '')`, 3000);
+}
+await evaluate(`hudButton('+25').click()`);
+await evaluate(`hudButton('+5').click()`);
+await until(`${bjWorth('main2')} === 30`, 5000);
+const bankBefore = await evaluate(`${bjWorth('bank2')} + ${bjWorth('main2')}`);
+await stackShoe([null, null, ['10', 'hearts'], null, null, ['A', 'spades'], null, null, ['9', 'clubs'], null, null, ['K', 'spades']]);
+await evaluate(`hudButton('Deal').click()`);
+check(await until(`${bjShown('Insure 15')}`, 90000), 'an ace again: Insure, for half the bet');
+await evaluate(`hudButton('Insure 15').click()`);
+check(await until(`${bjWorth('ins2')} === 15`, 20000), 'insured: 15 on the insurance line');
+check(await until(`${bjShown('Deal')} && ${bjWorth('ins2')} === 0 && ${bjWorth('main2')} === 0`, 90000), 'the dealer has blackjack: the hand is over at once');
+check(await evaluate(`${bjWorth('bank2')} === ${bankBefore}`), `and the insurance paid for the bet: the bank is where it was (${bankBefore})`);
+await shot('16c-blackjack-insured');
 check(await evaluate(`__editor.store.lines().every((l) => l.level !== 'error')`), 'no script errors');
 await clickText('Stop', '.toolbar button');
 
@@ -1482,7 +1500,7 @@ const hsLine = await evaluate(`(() => { const g = ${hs}; const cards = g.table.z
 check(hsLine.status !== 'in' || hsLine.ranks.length >= 1, `your line after the round goes round: ${hsLine.ranks.join(' ') || '(cleared)'} (${hsLine.status})`);
 await sleep(800);
 await shot('16-hot-streak');
-check(await evaluate(`__editor.store.lines().every((l) => l.level !== 'error')`), 'no script errors');
+check(await evaluate(`__editor.store.lines().every((l) => l.level !== 'error')`), `no script errors (${await evaluate(`__editor.store.lines().filter((l) => l.level === 'error').map((l) => l.text).join(' | ').slice(0, 300)`)})`);
 await clickText('Stop', '.toolbar button');
 
 // --- a phone ------------------------------------------------------------------
