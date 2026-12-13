@@ -858,6 +858,25 @@ await shot('11e-eights-deck-cards');
 const eightsSize = await evaluate(`__editor.store.scene().decks[0].extras.length`);
 for (let k = 0; k < 3; k++) await evaluate(`__editor.store.undo()`);
 check(await until(`${deckType}?.includes('52 cards')`, 2000) && eightsSize === 2, 'undo takes them all back: 52 cards');
+// The Deck Editor: every card drawn as it plays, chosen by the suit or one by one, changed together.
+await clickText('Open Deck Editor', 'app-deck-details button');
+check(await until(`document.querySelectorAll('app-deck-editor .card').length === 53 && !!document.querySelector('app-deck-editor .stage canvas')`, 5000),
+  'Open Deck Editor shows the deck on a felt board: its back and all 52 cards, each a button');
+check(await evaluate(`[...document.querySelectorAll('app-deck-editor .heading')].map((h) => h.textContent.trim().replace(/[^a-z]/gi, '')).join(',') === 'Back,spades,hearts,diamonds,clubs'`),
+  'grouped by suit, under headings');
+await evaluate(`[...document.querySelectorAll('app-deck-editor .heading')].find((h) => h.textContent.includes('hearts')).click()`);
+check(await until(`document.querySelectorAll('app-deck-editor .card.on').length === 13`, 2000), "a suit's heading chooses its 13 cards");
+await evaluate(`(() => { const i = document.querySelector('#de-copies'); i.value = '2'; i.dispatchEvent(new Event('change', { bubbles: true })); })()`);
+check(await until(`document.querySelectorAll('app-deck-editor .badge').length === 13 && ${deckType}?.includes('65 cards')`, 2000),
+  'and one change sets them all: two of every heart, 65 cards');
+await evaluate(`(() => { const s = document.querySelector('#de-kind'); s.value = 'words'; s.dispatchEvent(new Event('change', { bubbles: true })); })()`);
+check(await until(`document.querySelector('#de-title')?.value === '{rank}' && document.querySelectorAll('app-deck-editor .card.on').length === 13`, 2000),
+  'drawn as words, each its own {rank} - and still chosen');
+await sleep(1500);
+await shot('11f-deck-editor');
+for (let k = 0; k < 2; k++) await evaluate(`__editor.store.undo()`);
+check(await until(`${deckType}?.includes('52 cards') && !Object.keys(__editor.store.scene().decks[0].faces).length`, 2000), 'undo takes both back');
+await evaluate(`__editor.store.setDoc('viewport')`);
 
 // Object scripts: the computer's brain is its seat's own script.
 await evaluate(`__editor.store.select({ kind: 'seat', id: 'west' })`);

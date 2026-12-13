@@ -29,7 +29,7 @@ export type Tab = 'details' | 'world' | 'reference' | 'build';
  * The centre's document tabs: the viewport, the scene's script, or an
  * object's script by its key (`zone:discard`).
  */
-export type Doc = 'viewport' | 'script' | 'flow' | 'devices' | 'ui' | 'particles' | 'stats' | 'tutorials' | `${ObjectKind}:${string}`;
+export type Doc = 'viewport' | 'script' | 'flow' | 'devices' | 'ui' | 'particles' | 'stats' | 'tutorials' | 'decks' | `${ObjectKind}:${string}`;
 export type Selection = { kind: 'zone' | 'label' | 'button' | 'seat' | 'deck' | 'widget' | 'page'; id: string };
 export type LogLevel = 'info' | 'error' | 'system';
 export interface ConsoleLine { id: number; level: LogLevel; text: string }
@@ -65,11 +65,13 @@ interface EditorState {
   /** In the Tutorials tab: the scene's tutorial being edited, and the step of it (null: the tutorial's own settings). */
   tutorial: string | null;
   step: string | null;
+  /** In the Deck Editor tab: the scene's deck being edited (null: its first). */
+  deckEdit: string | null;
 }
 
 const initial: EditorState = {
   project: null, missing: false, sceneId: '', selection: null, tab: 'details', doc: 'viewport', openDocs: [], logOpen: false, snap: 5, snapshots: [], at: 0,
-  save: 'saved', lines: [], unseenErrors: 0, playing: false, pageId: null, playFrom: 'start', uiStyle: null, particle: null, stat: null, tutorial: null, step: null,
+  save: 'saved', lines: [], unseenErrors: 0, playing: false, pageId: null, playFrom: 'start', uiStyle: null, particle: null, stat: null, tutorial: null, step: null, deckEdit: null,
 };
 
 export const EditorStore = signalStore(
@@ -123,7 +125,7 @@ export const EditorStore = signalStore(
       /** The document showing: the chosen one, or the viewport if its object has gone (undo, a scene switch). */
       activeDoc: computed<Doc>(() => {
         const doc = store.doc();
-        if (doc === 'viewport' || doc === 'script' || doc === 'flow' || doc === 'devices' || doc === 'ui' || doc === 'particles' || doc === 'stats' || doc === 'tutorials') return doc;
+        if (doc === 'viewport' || doc === 'script' || doc === 'flow' || doc === 'devices' || doc === 'ui' || doc === 'particles' || doc === 'stats' || doc === 'tutorials' || doc === 'decks') return doc;
         const s = scene();
         return s && projectObjects(store.project()!, s).some((o) => objectKey(o) === doc) ? doc : 'viewport';
       }),
@@ -522,6 +524,10 @@ export const EditorStore = signalStore(
         edit((_, scene) => { scene.tutorials.push(made); });
         patchState(store, { tutorial: made.id, step: null, doc: 'tutorials' });
       },
+      /** Opens the Deck Editor on a deck of the scene's. */
+      openDeckEditor(id: string | null = null): void {
+        patchState(store, { deckEdit: id, doc: 'decks' });
+      },
       selectTutorial(id: string | null, step: string | null = null): void {
         patchState(store, { tutorial: id, step });
       },
@@ -830,6 +836,7 @@ export const EditorStore = signalStore(
         const sel = store.selection();
         if (patch.id && sel?.kind === 'deck' && sel.id === id) patchState(store, { selection: { kind: 'deck', id: patch.id } });
         if (patch.id) renameDoc(`deck:${id}`, `deck:${patch.id}`);
+        if (patch.id && store.deckEdit() === id) patchState(store, { deckEdit: patch.id });
       },
       /** Which deck a zone starts the game holding: one, or none. */
       setDeckHome(zoneId: string, deckId: string): void {

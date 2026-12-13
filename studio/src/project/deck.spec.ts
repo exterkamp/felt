@@ -190,6 +190,10 @@ describe('Prism: a deck all its own', () => {
     expect(Object.keys(style.faceArt ?? {})).toHaveLength(4 * 13 + 2);
     expect(style.backArt?.startsWith('data:image/svg+xml,')).toBe(true);
     expect(style.suitArt?.['violet']).toBe('text:◆');
+    // One setting, '{rank}', draws each number as itself.
+    expect(d.faces['coral|7'].title).toBe('{rank}');
+    expect(style.faceArt?.['coral|7']?.title).toBe('7');
+    expect(style.faceArt?.['teal|0']?.title).toBe('0');
     expect(readProject(JSON.parse(JSON.stringify(project))).scenes[0].decks[0]).toEqual(d);
   });
 

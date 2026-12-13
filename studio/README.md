@@ -415,6 +415,20 @@ deck chosen):
   a picture (filling the card, all of it on the paper, or the middle under
   the corners), words across it (WILD, +4), its own corner and ink.
 
+**The Deck Editor** (the Decks tab, or Open Deck Editor in a deck's Details)
+shows every kind of card in the deck - and its back - drawn by the engine on
+a felt board exactly as it plays, grouped by suit with the extras last, each
+with its count (a badge for 2 or more, hatched for none) and a dot when it is
+drawn its own way. Choose a card, or many: Ctrl/Cmd adds one, Shift a run, a
+suit's heading the whole suit, Select All the deck; arrow keys move along the
+gallery. Whatever is chosen is shown big beside its back, and its settings
+change every card chosen at once - how many a pack holds, how each is drawn.
+`{rank}` (and `{suit}`) in a face's words or corner is each card's own, so
+"every number as words" is one setting: `{rank}`. Choosing the back shows the
+deck's look - theme, back, faces, paper, inks - the same panel as in Details.
+The board draws; the buttons over it do the choosing, so the gallery is a
+list to a keyboard and a screen reader too.
+
 Every card carries what it counts as: `card.value` (what `rank` answers) and
 `card.color` (`'red'`, `'black'`, `'none'`); `follows` alternates and matches
 colours by it, and a card of neither colour alternates with nothing. Pictures

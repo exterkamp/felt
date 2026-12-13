@@ -1346,8 +1346,8 @@ function prismDeck(): DeckDoc {
   const faces: Record<string, FaceDoc> = {};
   for (const c of PRISM_COLOURS) {
     for (const r of [...numbers, ...actions.map((a) => a.rank)]) if (r !== '0') counts[faceKey(c.id, r)] = 2;
-    // A number big in the middle, its colour's shape in the corner; an action's word across it.
-    for (const r of numbers) faces[faceKey(c.id, r)] = { ...newFace('words'), title: r, fit: 'art' };
+    // A number big in the middle ({rank}: each its own), its colour's shape in the corner; an action's word across it.
+    for (const r of numbers) faces[faceKey(c.id, r)] = { ...newFace('words'), title: '{rank}', fit: 'art' };
     for (const a of actions) faces[faceKey(c.id, a.rank)] = { ...newFace('words'), title: a.title, index: a.index, fit: 'art' };
   }
   counts[faceKey('', 'Wild')] = 4;

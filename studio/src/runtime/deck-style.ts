@@ -7,15 +7,21 @@ import { type DeckDoc, backColorOf } from '../project/project.js';
 
 const hex = (css: string) => (/^#[0-9a-fA-F]{6}$/.test(css) ? Number.parseInt(css.slice(1), 16) : undefined);
 
+/** `{rank}` and `{suit}` in a face's words or corner, filled in: one face's settings can serve a whole suit. */
+export function fillFace(text: string, suit: string, rank: string): string {
+  return text.replace(/\{rank\}/g, rank).replace(/\{suit\}/g, suit);
+}
+
 /** One face of the deck's own, as the engine takes it; undefined for one drawn as a standard card. */
-export function faceArtOf(face: FaceDoc): FaceArt | undefined {
-  const index = face.index === '-' ? '' : face.index || undefined;
+export function faceArtOf(face: FaceDoc, suit = '', rank = ''): FaceArt | undefined {
+  const fill = (t: string) => fillFace(t, suit, rank);
+  const index = face.index === '-' ? '' : fill(face.index) || undefined;
   const ink = hex(face.ink);
   switch (face.kind) {
     case 'standard': return undefined;
     case 'joker': return { kind: 'joker', image: face.image || undefined, fit: face.fit, index, ink };
-    case 'words': return { title: face.title || undefined, image: face.image || undefined, fit: face.fit, index, ink };
-    case 'picture': return { image: face.image || undefined, fit: face.fit, title: face.title || undefined, index, ink };
+    case 'words': return { title: fill(face.title) || undefined, image: face.image || undefined, fit: face.fit, index, ink };
+    case 'picture': return { image: face.image || undefined, fit: face.fit, title: fill(face.title) || undefined, index, ink };
     default: return undefined;
   }
 }
@@ -43,7 +49,8 @@ export function deckStyle(d: DeckDoc): CardStyle {
   }
   const faceArt: Record<string, FaceArt> = {};
   for (const [key, face] of Object.entries(d.faces)) {
-    const art = faceArtOf(face);
+    const bar = key.indexOf('|');
+    const art = faceArtOf(face, key.slice(0, bar), key.slice(bar + 1));
     if (art) faceArt[key] = art;
   }
   const style: CardStyle = { theme, backColor: backColorOf(d), face: d.faceStyle, ink, suitArt, faceArt };

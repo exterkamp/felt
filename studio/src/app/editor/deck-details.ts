@@ -1,10 +1,9 @@
 import { Component, computed, inject, signal } from '@angular/core';
-import { DECK_THEMES, DECK_THEME_LABELS } from '@exterkamp/felt/core';
 import { ALL_RANKS, ALL_SUITS, DECK_PRESETS, type DeckDoc, deckSize, nameProblem } from '../../project/project';
 import { EditorStore } from './editor.store';
 import { ObjectScript } from './object-script';
 import { DeckCards } from './deck-cards';
-import { dataSize, pickImage } from '../shared/pick-image';
+import { DeckLook } from './deck-look';
 
 const SUIT_MARKS: Record<string, string> = { spades: '♠', hearts: '♥', diamonds: '♦', clubs: '♣' };
 
@@ -14,7 +13,7 @@ const SUIT_MARKS: Record<string, string> = { spades: '♠', hearts: '♥', diamo
  */
 @Component({
   selector: 'app-deck-details',
-  imports: [ObjectScript, DeckCards],
+  imports: [ObjectScript, DeckCards, DeckLook],
   template: `
     @if (store.deck(); as d) {
       <div class="head">
@@ -54,45 +53,17 @@ const SUIT_MARKS: Record<string, string> = { spades: '♠', hearts: '♥', diamo
         </div>
       </details>
 
+      <div class="open-editor">
+        <button class="ue-btn" type="button" (click)="store.openDeckEditor(d.id)">
+          <span class="material-symbols-outlined" aria-hidden="true">style</span>Open Deck Editor</button>
+        <span class="hint">every card, drawn as it plays</span>
+      </div>
+
       <app-deck-cards [deck]="d" />
 
       <details class="cat" open>
         <summary>Look</summary>
-        <div class="props">
-          <label for="k-theme">Theme</label>
-          <div class="val">
-            <select id="k-theme" class="ue-select" (change)="store.updateDeck(d.id, { theme: $any($event.target).value })">
-              @for (t of themes; track t) { <option [value]="t" [selected]="t === d.theme">{{ themeLabels[t] }}</option> }
-            </select>
-          </div>
-          <label for="k-back">Back</label>
-          <div class="val"><input id="k-back" class="ue-color" type="color" [value]="d.back"
-            (input)="store.updateDeck(d.id, { back: $any($event.target).value }, false)" (change)="store.commit()" /></div>
-          <span class="lbl">Back Picture</span>
-          <div class="val">
-            <button class="ue-btn" type="button" (click)="backImage(d)">
-              <span class="material-symbols-outlined" aria-hidden="true">upload</span>{{ d.backImage ? 'Replace…' : 'Choose…' }}</button>
-            @if (d.backImage) {
-              <button class="ue-btn" type="button" (click)="store.updateDeck(d.id, { backImage: '' })">The theme's</button>
-              <span class="hint">{{ bytes(d.backImage) }}</span>
-            } @else { <span class="hint">the theme's pattern</span> }
-          </div>
-          <label for="k-face">Faces</label>
-          <div class="val">
-            <select id="k-face" class="ue-select" (change)="store.updateDeck(d.id, { faceStyle: $any($event.target).value })">
-              @for (f of faceStyles; track f.value) { <option [value]="f.value" [selected]="f.value === d.faceStyle">{{ f.title }}</option> }
-            </select>
-          </div>
-          @for (c of stockColors; track c.key) {
-            <label [for]="'k-' + c.key">{{ c.title }}</label>
-            <div class="val">
-              <input [id]="'k-' + c.key" class="ue-color" type="color" [value]="d[c.key] || c.fallback"
-                (input)="setStock(d, c.key, $any($event.target).value, false)" (change)="store.commit()" />
-              @if (d[c.key]) { <button class="ue-btn" type="button" (click)="setStock(d, c.key, '')">The theme's</button> }
-              @else { <span class="hint">the theme's</span> }
-            </div>
-          }
-        </div>
+        <app-deck-look [deck]="d" prefix="k-" />
       </details>
 
       <details class="cat" open>
@@ -130,6 +101,7 @@ const SUIT_MARKS: Record<string, string> = { spades: '♠', hearts: '♥', diamo
     .head .ue-input { font-weight: 600; }
     .type { color: var(--ue-text-3); white-space: nowrap; }
     .name-problem { padding: 4px 8px; background: #3a1d1b; }
+    .open-editor { display: flex; align-items: center; gap: 6px; padding: 6px 8px; border-block-end: 1px solid var(--ue-line); }
     .toggles { flex-wrap: wrap; gap: 2px; }
     .tog {
       min-width: 22px; height: 20px; padding: 0 3px; font: 11px var(--ue-mono); cursor: pointer;
@@ -145,15 +117,7 @@ const SUIT_MARKS: Record<string, string> = { spades: '♠', hearts: '♥', diamo
 export class DeckDetails {
   protected readonly store = inject(EditorStore);
   protected readonly presets = DECK_PRESETS;
-  protected readonly themes = DECK_THEMES;
-  protected readonly themeLabels = DECK_THEME_LABELS as Record<string, string>;
   protected readonly problem = signal<string | null>(null);
-  protected readonly faceStyles = [
-    { value: 'mobile', title: 'Mobile - one big pip' }, { value: 'standard', title: 'Standard - a printed card' }, { value: 'jumbo', title: 'Jumbo - big corners' },
-  ];
-  protected readonly stockColors: { key: 'paper' | 'redInk' | 'blackInk'; title: string; fallback: string }[] = [
-    { key: 'paper', title: 'Paper', fallback: '#fdfdfd' }, { key: 'redInk', title: 'Red Ink', fallback: '#cf2436' }, { key: 'blackInk', title: 'Black Ink', fallback: '#1a1a1a' },
-  ];
   /** The ranks and suits the grid can hold: the standard ones and the deck's own. */
   protected readonly allRanks = computed(() => [...ALL_RANKS, ...(this.store.deck()?.customRanks.map((r) => r.id) ?? [])]);
   protected readonly allSuits = computed(() => {
@@ -163,19 +127,6 @@ export class DeckDetails {
       ...(d?.customSuits.map((s) => ({ id: s.id, glyph: s.symbol || s.id.slice(0, 1).toUpperCase(), color: s.color as string })) ?? []),
     ];
   });
-
-  protected bytes(url: string): string {
-    return dataSize(url);
-  }
-
-  protected setStock(d: DeckDoc, key: 'paper' | 'redInk' | 'blackInk', value: string, commit = true): void {
-    this.store.updateDeck(d.id, { [key]: value }, commit);
-  }
-
-  protected async backImage(d: DeckDoc): Promise<void> {
-    const image = await pickImage({ width: 500, height: 700 });
-    if (image) this.store.updateDeck(d.id, { backImage: image });
-  }
 
   protected readonly size = computed(() => {
     const d = this.store.deck();

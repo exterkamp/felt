@@ -16,6 +16,7 @@ import { UiDesignPanel } from './ui-design-panel';
 import { ParticlesPanel } from './particles-panel';
 import { StatsPanel } from './stats-panel';
 import { TutorialPanel } from './tutorial-panel';
+import { DeckEditor } from './deck-editor';
 import { FlowPanel } from './flow-panel';
 import { OutlinerPanel } from './outliner-panel';
 import { OutputLog } from './output-log';
@@ -53,7 +54,7 @@ function readLayout(): Layout {
   selector: 'app-editor-page',
   imports: [
     MatMenu, MatMenuItem, MatMenuTrigger, MatTooltip, MatDivider, RouterLink, SceneViewport, OutlinerPanel, DetailsPanel,
-    WorldPanel, ReferencePanel, ScriptPanel, OutputLog, FlowPanel, BuildPanel, DevicesPanel, UiDesignPanel, ParticlesPanel, StatsPanel, TutorialPanel,
+    WorldPanel, ReferencePanel, ScriptPanel, OutputLog, FlowPanel, BuildPanel, DevicesPanel, UiDesignPanel, ParticlesPanel, StatsPanel, TutorialPanel, DeckEditor,
   ],
   providers: [EditorStore, ReachService],
   templateUrl: './editor-page.html',
