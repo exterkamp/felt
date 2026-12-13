@@ -1768,6 +1768,18 @@ function streakDeck(): DeckDoc {
   };
 }
 
+/**
+ * The tutorial's deck, stacked: what each flips, in turn - You, West, East.
+ * You 8, ×2, Shield, 8 (shielded), Lock; West 3, 12, 3 (bust); East 5, 4, 6, 9.
+ */
+const STREAK_STACK = `const order = ['8', '3', '5', 'x2', '12', '4', 'Shield', '3', '6', '8', '9', 'Lock'];
+const picked = [];
+for (const r of order) picked.push(stock.cards.find((c) => face(c).rank === r && !picked.includes(c)));
+// Off the stock, then back on in order: the first to be flipped on top.
+await move(picked, discard, { duration: 0 });
+await move([...picked].reverse(), stock, { duration: 0 });
+show();`;
+
 /** Hot Streak, you against two computers: press your luck on a deck of numbers. */
 export function hotStreak(): ProjectDoc {
   const now = Date.now();
@@ -1820,11 +1832,36 @@ export function hotStreak(): ProjectDoc {
     tutorials: [{
       id: newId('tu'), name: 'howToPlay', title: 'How to play Hot Streak', seed: 5, arrange: [],
       steps: [
-        step({ title: 'Hot Streak', text: 'Flip cards onto your line, one a turn, and bank what it is worth before your luck runs out. First to 200 wins.' }),
-        step({ title: 'Flip or Stay', text: 'Flip adds a card to your line. Stay banks it: its numbers, and any bonuses.', spots: [lit.button('flipButton'), lit.button('stayButton')], shape: 'rect' }),
-        step({ title: 'Bust', text: 'Flip a number your line has already, and you bust: nothing this round. The more numbers you have, the likelier it gets.', spots: [lit.zone('mine')] }),
-        step({ title: 'A hot streak', text: 'Seven different numbers ends the round at once - and is worth 15 more.' }),
-        step({ title: 'Lock, Rush, Shield', text: 'A Lock stops a player where they are. A Rush makes them flip three. A Shield saves you from one bust. Over to you!' }),
+        // The deck is stacked: what each player flips, in turn, You - West - East.
+        step({ title: 'Hot Streak', text: 'Flip cards onto your line, one a turn, and bank what it is worth before your luck runs out. First to 200 wins.',
+          script: STREAK_STACK }),
+        step({ title: 'Flip', text: 'Your line starts empty. Flip a card onto it: a number is worth what it says.', hint: 'Press Flip.',
+          spots: [lit.button('flipButton')], shape: 'rect', until: 'press', to: 'flipButton' }),
+        step({ title: 'An 8', text: 'Your line is worth 8. Now West and East flip, in turn.', spots: [lit.zone('mine')], until: 'wait', ms: 1600 }),
+        step({ title: 'Their turns', text: 'Each player flips one card a turn - or stays.', spots: [lit.zone('westLine'), lit.zone('eastLine')], until: 'turn' }),
+        step({ title: 'Bonuses', text: 'Not every card is a number. Flip again.', hint: 'Press Flip.',
+          spots: [lit.button('flipButton')], shape: 'rect', until: 'press', to: 'flipButton' }),
+        step({ title: '×2', text: 'A ×2 doubles your numbers: your 8 is 16 now. The +2 to +10 cards add on top, after it.', spots: [lit.zone('mine')] }),
+        step({ title: 'Their turns', text: 'West and East flip again.', spots: [lit.zone('westLine'), lit.zone('eastLine')], until: 'turn' }),
+        step({ title: 'Another', text: 'The more numbers in your line, the likelier the next card is one of them. Flip once more.', hint: 'Press Flip.',
+          spots: [lit.button('flipButton')], shape: 'rect', until: 'press', to: 'flipButton' }),
+        step({ title: 'A Shield', text: 'A Shield saves you from one bust. Keep it in your line.', spots: [lit.zone('mine')] }),
+        step({ title: 'Watch West', text: 'West has a 3 already...', spots: [lit.zone('westLine')], until: 'turn' }),
+        step({ title: 'Bust!', text: 'West flipped a second 3 and busts: nothing this round, and out of it. A number your line has already busts you.',
+          spots: [lit.zone('westLine')] }),
+        step({ title: 'Your Shield', text: 'Brave it: flip again.', hint: 'Press Flip.',
+          spots: [lit.button('flipButton')], shape: 'rect', until: 'press', to: 'flipButton' }),
+        step({ title: 'Shielded!', text: 'Another 8 - a bust, but the Shield took it, and both went to the discard. Your line is still 16.',
+          spots: [lit.zone('mine'), lit.zone('discard')] }),
+        step({ title: 'East', text: 'West is out, so it is East and you now.', spots: [lit.zone('eastLine')], until: 'turn' }),
+        step({ title: 'Action cards', text: 'East has a big line. Flip - see what comes.', hint: 'Press Flip.',
+          spots: [lit.button('flipButton')], shape: 'rect', until: 'press', to: 'flipButton' }),
+        step({ title: 'A Lock', text: 'A Lock stops a player still in where they are: they bank their line now, and flip no more. You choose who - you too.',
+          hint: 'Lock East.', spots: [lit.button('aimYou'), lit.button('aimWest'), lit.button('aimEast')], shape: 'rect', until: 'press', to: 'aimEast' }),
+        step({ title: 'Locked', text: 'East banks 24 and is out of the round. A Rush is the Lock\'s twin: whoever gets it must flip three in a row.', spots: [lit.zone('eastLine')] }),
+        step({ title: 'Stay', text: 'Only you are in. Flip again and you might bust; Stay and your 16 is banked.', hint: 'Press Stay.',
+          spots: [lit.button('stayButton')], shape: 'rect', until: 'press', to: 'stayButton' }),
+        step({ title: 'The round', text: 'With everyone out, the round is scored: West 0, East 24, you 16. Seven different numbers in a line - a hot streak - ends it at once, with 15 more. Over to you!' }),
       ],
     }],
     script: STREAK_SCRIPT,

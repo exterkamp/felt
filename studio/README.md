@@ -459,6 +459,10 @@ seven different ones end the round with 15 more. Lock and Rush are aimed at
 anyone still in (three buttons when it is yours to aim), a Shield saves one
 bust. The computers count the deck: they stay when the chance of a repeat is
 high for what they would lose. First to 200.
+Its tutorial stacks the deck in its first step's script (twelve cards taken
+off the stock and put back on top, in turn order), then has you play a round
+for real: Flip, a ×2, a Shield, West's bust, the Shield saving yours, a Lock
+you aim at East, and Stay.
 
 ## Tutorials
 
