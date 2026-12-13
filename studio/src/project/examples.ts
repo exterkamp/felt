@@ -1334,6 +1334,9 @@ const PRISM_WILD = svgUrl(`<svg xmlns="http://www.w3.org/2000/svg" width="250" h
 </g>
 </svg>`);
 
+/** Prism's lettering: a heavy sans, the corners' face. */
+const PRISM_LETTERING = { font: 'sans', weight: 'heavy' } as const;
+
 /** Prism's deck: four colours of 0-9, Skip, Turn and +2 (one 0, two of the rest), and four each of Wild and +4: 108. */
 function prismDeck(): DeckDoc {
   const ranks: RankDoc[] = [
@@ -1347,13 +1350,13 @@ function prismDeck(): DeckDoc {
   for (const c of PRISM_COLOURS) {
     for (const r of [...numbers, ...actions.map((a) => a.rank)]) if (r !== '0') counts[faceKey(c.id, r)] = 2;
     // A number big in the middle ({rank}: each its own), its colour's shape in the corner; an action's word across it.
-    for (const r of numbers) faces[faceKey(c.id, r)] = { ...newFace('words'), title: '{rank}', fit: 'art' };
-    for (const a of actions) faces[faceKey(c.id, a.rank)] = { ...newFace('words'), title: a.title, index: a.index, fit: 'art' };
+    for (const r of numbers) faces[faceKey(c.id, r)] = { ...newFace('words'), title: '{rank}', fit: 'art', ...PRISM_LETTERING, size: 0.78 };
+    for (const a of actions) faces[faceKey(c.id, a.rank)] = { ...newFace('words'), title: a.title, index: a.index, fit: 'art', ...PRISM_LETTERING, size: 0.5 };
   }
   counts[faceKey('', 'Wild')] = 4;
   counts[faceKey('', '+4')] = 4;
-  faces[faceKey('', 'Wild')] = { ...newFace('picture'), image: PRISM_WILD, fit: 'art', title: 'WILD', index: 'W', ink: '#1b1430' };
-  faces[faceKey('', '+4')] = { ...newFace('picture'), image: PRISM_WILD, fit: 'art', title: '+4', index: '+4', ink: '#1b1430' };
+  faces[faceKey('', 'Wild')] = { ...newFace('picture'), image: PRISM_WILD, fit: 'art', title: 'WILD', index: 'W', ink: '#1b1430', ...PRISM_LETTERING, size: 0.4 };
+  faces[faceKey('', '+4')] = { ...newFace('picture'), image: PRISM_WILD, fit: 'art', title: '+4', index: '+4', ink: '#1b1430', ...PRISM_LETTERING, size: 0.6 };
   return {
     ...newDeck(), id: 'prism', startsIn: 'stock', theme: 'casino', back: '#1b1430', backImage: PRISM_BACK, faceStyle: 'standard', paper: '#fdfaf2',
     suits: PRISM_COLOURS.map((c) => c.id), ranks: ['2', '3', '4', '5', '6', '7', '8', '9', ...ranks.map((r) => r.id)],

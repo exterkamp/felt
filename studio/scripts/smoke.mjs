@@ -1013,7 +1013,8 @@ check(drawUndone, `after a Draw, Undo goes back past the computers' turns to you
 const ce_special = async (rank) => {
   await until(`${eg}.turn?.id === 'you' && !${eg}.thinking && !${eg}.table.busy && !${eg}.history.busy && !${eg}.state.choosing`, 20000);
   const got = await evaluate(`(async () => { const g = ${eg};
-    const c = [...g.zones.stock.cards, ...g.zones.westHand.cards, ...g.zones.eastHand.cards].find((x) => x.card.rank === ${JSON.stringify(rank)});
+    // Wherever one is - the deal may have put every one in your hand already, or under the discard's top.
+    const c = [...g.zones.mine.cards, ...g.zones.stock.cards, ...g.zones.westHand.cards, ...g.zones.eastHand.cards, ...g.zones.discard.cards.slice(0, -1)].find((x) => x.card.rank === ${JSON.stringify(rank)});
     await g.table.move([c], g.zones.mine, { instant: true });
     g.state.suit = c.card.suit;
     return { id: c.card.id, mark: g.record.events.length, direction: g.order.direction, round: g.order.round }; })()`);

@@ -1,7 +1,7 @@
 import type { Painter, Region } from '../gl/atlas.js';
 import type { Board } from '../scene/board.js';
 import {
-  BASE_CARD_WIDTH, CARD_INDEX_FONT, DISPLAY_FONT, CardFaceMetrics, COURT_PALETTES, CourtPalette, DECK_STOCK,
+  BASE_CARD_WIDTH, BODY_FONT, CARD_INDEX_FONT, DISPLAY_FONT, CardFaceMetrics, COURT_PALETTES, CourtPalette, DECK_STOCK,
   DEFAULT_BACK_COLOR, DEFAULT_DECK_THEME, DEFAULT_FACE_STYLE, DeckTheme, FaceStyle, RANKS, Rank,
   SUITS, SuitInk, cardFaceMetrics, colorCss, courtArtRect, courtHighlight, courtPaper, cssColor,
   inkOf, isCourtRank, pipPlaces, themeInk,
@@ -101,6 +101,16 @@ export interface FaceArt {
   fit?: 'cover' | 'contain' | 'art';
   /** Words across the middle: WILD, +4. */
   title?: string;
+  /** What the words are set in: `'display'` (the default, Cinzel), `'sans'` (Archivo, the corners' face), `'body'` (Jost). */
+  font?: 'display' | 'sans' | 'body';
+  /** How heavy: `'regular'`, `'bold'` (the default) or `'heavy'` - bold, its strokes thickened in its own ink. */
+  weight?: 'regular' | 'bold' | 'heavy';
+  /**
+   * How big the words are: their height as a fraction of the card's width
+   * (default 0.3). Never wider than the card, nor taller than half of it,
+   * however big this asks: a long word comes out as big as fits.
+   */
+  size?: number;
   /**
    * What the corners say. Default: the rank and its suit - none on a
    * covering picture or a joker, which have their own. `''` for none.
@@ -421,7 +431,7 @@ export class FaceSheet {
         pen.restore();
       }
       if (face.kind === 'joker') joker(art, pen, metrics, ink, !picture);
-      if (face.title) title(pen, metrics, face.title, ink, paper, !!picture);
+      if (face.title) title(pen, metrics, face, ink, paper, !!picture);
       const index = face.index ?? (covered || face.kind === 'joker' ? '' : rank);
       if (index) {
         // The suit beside the rank only where the corner says the rank.
@@ -514,16 +524,24 @@ function joker(art: CardArt, pen: FacePen, metrics: CardFaceMetrics, ink: number
   pen.restore();
 }
 
-/** Words across the middle of a face, as big as fit. Over a picture, edged in the paper so they read. */
-function title(pen: FacePen, metrics: CardFaceMetrics, text: string, ink: number, paper: number, onPicture: boolean): void {
+/** The families a face's words are set in. */
+const TITLE_FONTS: Record<NonNullable<FaceArt['font']>, string> = { display: DISPLAY_FONT, sans: CARD_INDEX_FONT, body: BODY_FONT };
+
+/** Words across the middle of a face, as big as asked and as fit. Over a picture, edged in the paper so they read. */
+function title(pen: FacePen, metrics: CardFaceMetrics, face: FaceArt, ink: number, paper: number, onPicture: boolean): void {
   const W = metrics.width;
-  const lines = text.split('\n').slice(0, 3);
-  let size = W * 0.3;
+  const lines = (face.title ?? '').split('\n').slice(0, 3);
+  const family = TITLE_FONTS[face.font ?? 'display'];
+  const weight = face.weight === 'regular' ? 400 : 700;
+  const heavy = face.weight === 'heavy';
+  let size = W * Math.max(0.05, Math.min(1.2, face.size ?? 0.3));
   pen.save();
-  pen.font = `bold ${size}px ${DISPLAY_FONT}`;
+  pen.font = `${weight} ${size}px ${family}`;
   const widest = Math.max(...lines.map((l) => pen.measureText(l).width), 1);
-  size = Math.min(size, (size * W * 0.82) / widest, (metrics.height * 0.5) / lines.length);
-  pen.font = `bold ${size}px ${DISPLAY_FONT}`;
+  // A heavy stroke adds to the width: room is kept for it.
+  const room = W * (heavy ? 0.78 : 0.82);
+  size = Math.min(size, (size * room) / widest, (metrics.height * 0.5) / lines.length);
+  pen.font = `${weight} ${size}px ${family}`;
   pen.textAlign = 'center';
   pen.textBaseline = 'middle';
   pen.lineJoin = 'round';
@@ -531,7 +549,12 @@ function title(pen: FacePen, metrics: CardFaceMetrics, text: string, ink: number
     const y = (k - (lines.length - 1) / 2) * size * 1.08;
     if (onPicture) {
       pen.strokeStyle = colorCss(paper);
-      pen.lineWidth = size * 0.22;
+      pen.lineWidth = size * (heavy ? 0.3 : 0.22);
+      pen.strokeText(line, 0, y);
+    }
+    if (heavy) {
+      pen.strokeStyle = colorCss(ink);
+      pen.lineWidth = size * 0.07;
       pen.strokeText(line, 0, y);
     }
     pen.fillStyle = colorCss(ink);

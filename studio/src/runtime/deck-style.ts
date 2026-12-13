@@ -17,11 +17,12 @@ export function faceArtOf(face: FaceDoc, suit = '', rank = ''): FaceArt | undefi
   const fill = (t: string) => fillFace(t, suit, rank);
   const index = face.index === '-' ? '' : fill(face.index) || undefined;
   const ink = hex(face.ink);
+  const words = { font: face.font, weight: face.weight, size: face.size };
   switch (face.kind) {
     case 'standard': return undefined;
     case 'joker': return { kind: 'joker', image: face.image || undefined, fit: face.fit, index, ink };
-    case 'words': return { title: fill(face.title) || undefined, image: face.image || undefined, fit: face.fit, index, ink };
-    case 'picture': return { image: face.image || undefined, fit: face.fit, title: fill(face.title) || undefined, index, ink };
+    case 'words': return { title: fill(face.title) || undefined, ...words, image: face.image || undefined, fit: face.fit, index, ink };
+    case 'picture': return { image: face.image || undefined, fit: face.fit, title: fill(face.title) || undefined, ...words, index, ink };
     default: return undefined;
   }
 }

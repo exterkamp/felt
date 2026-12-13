@@ -31,6 +31,12 @@ const KINDS: { value: FaceDoc['kind']; title: string }[] = [
 const FITS: { value: FaceDoc['fit']; title: string }[] = [
   { value: 'cover', title: 'Fill the card' }, { value: 'contain', title: 'All of it, on the paper' }, { value: 'art', title: 'The middle, under the corners' },
 ];
+const FONTS: { value: FaceDoc['font']; title: string }[] = [
+  { value: 'display', title: 'Display (serif)' }, { value: 'sans', title: 'Sans' }, { value: 'body', title: 'Rounded' },
+];
+const WEIGHTS: { value: FaceDoc['weight']; title: string }[] = [
+  { value: 'regular', title: 'Regular' }, { value: 'bold', title: 'Bold' }, { value: 'heavy', title: 'Heavy' },
+];
 const FACE_PX = { width: 500, height: 700 };
 
 /** Where everything in the gallery goes, in board units (CSS pixels). */
@@ -143,6 +149,23 @@ const HEAD = 26;
                   <label for="de-title">Words</label>
                   <div class="val"><input id="de-title" class="ue-input" [value]="commonFace('title') ?? ''" maxlength="40"
                     [placeholder]="commonFace('title') === null ? 'mixed' : 'none - WILD, {rank}'" (change)="setFace(d, { title: text($event) })" /></div>
+                  <label for="de-font">Lettering</label>
+                  <div class="val">
+                    <select id="de-font" class="ue-select" aria-label="What the words are set in" (change)="setFace(d, { font: $any($event.target).value })">
+                      @if (commonFace('font') === null) { <option value="" selected disabled>mixed</option> }
+                      @for (x of fonts; track x.value) { <option [value]="x.value" [selected]="x.value === commonFace('font')">{{ x.title }}</option> }
+                    </select>
+                    <select class="ue-select" aria-label="How heavy the words are" (change)="setFace(d, { weight: $any($event.target).value })">
+                      @if (commonFace('weight') === null) { <option value="" selected disabled>mixed</option> }
+                      @for (x of weights; track x.value) { <option [value]="x.value" [selected]="x.value === commonFace('weight')">{{ x.title }}</option> }
+                    </select>
+                  </div>
+                  <label for="de-size">Size</label>
+                  <div class="val">
+                    <input id="de-size" type="range" min="0.1" max="1" step="0.02" [value]="commonFace('size') ?? 0.3"
+                      (change)="setFace(d, { size: +$any($event.target).value })" aria-label="How big the words are" />
+                    <span class="hint">{{ commonFace('size') === null ? 'mixed' : sizeWords(commonFace('size')!) }}</span>
+                  </div>
                   <label for="de-index">Corner</label>
                   <div class="val"><input id="de-index" class="ue-input" [value]="commonFace('index') ?? ''" maxlength="8"
                     [placeholder]="commonFace('index') === null ? 'mixed' : 'its rank'" (change)="setFace(d, { index: text($event) })" />
@@ -227,6 +250,8 @@ export class DeckEditor {
   private readonly destroyRef = inject(DestroyRef);
   protected readonly kinds = KINDS;
   protected readonly fits = FITS;
+  protected readonly fonts = FONTS;
+  protected readonly weights = WEIGHTS;
   protected readonly maxCopies = MAX_COPIES;
 
   private readonly galleryEl = viewChild<ElementRef<HTMLElement>>('gallery');
@@ -557,6 +582,9 @@ export class DeckEditor {
   }
   protected countWords(n: number): string {
     return n === 0 ? 'taken out' : n === 1 ? 'one a pack' : `${n} a pack`;
+  }
+  protected sizeWords(size: number): string {
+    return `${Math.round(size * 100)}% of its width`;
   }
   protected bytes(url: string): string {
     return dataSize(url);

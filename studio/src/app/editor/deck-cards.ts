@@ -14,6 +14,12 @@ const KINDS: { value: FaceDoc['kind']; title: string }[] = [
   { value: 'standard', title: 'A standard card' }, { value: 'joker', title: 'The joker' },
   { value: 'picture', title: 'A picture' }, { value: 'words', title: 'Words' },
 ];
+const FONTS: { value: FaceDoc['font']; title: string }[] = [
+  { value: 'display', title: 'Display (serif)' }, { value: 'sans', title: 'Sans' }, { value: 'body', title: 'Rounded' },
+];
+const WEIGHTS: { value: FaceDoc['weight']; title: string }[] = [
+  { value: 'regular', title: 'Regular' }, { value: 'bold', title: 'Bold' }, { value: 'heavy', title: 'Heavy' },
+];
 const FITS: { value: FaceDoc['fit']; title: string }[] = [
   { value: 'cover', title: 'Fill the card' }, { value: 'contain', title: 'All of it, on the paper' }, { value: 'art', title: 'The middle, under the corners' },
 ];
@@ -157,6 +163,21 @@ const GLYPH_PX = { width: 200, height: 200 };
               <label for="k-title">Words</label>
               <div class="val"><input id="k-title" class="ue-input" [value]="face.title" maxlength="40" placeholder="none - WILD, +4"
                 (change)="setFace(d, f, { title: val($event) })" /></div>
+              <label for="k-font">Lettering</label>
+              <div class="val">
+                <select id="k-font" class="ue-select" aria-label="What the words are set in" (change)="setFace(d, f, { font: $any(val($event)) })">
+                  @for (x of fonts; track x.value) { <option [value]="x.value" [selected]="x.value === face.font">{{ x.title }}</option> }
+                </select>
+                <select class="ue-select" aria-label="How heavy the words are" (change)="setFace(d, f, { weight: $any(val($event)) })">
+                  @for (x of weights; track x.value) { <option [value]="x.value" [selected]="x.value === face.weight">{{ x.title }}</option> }
+                </select>
+              </div>
+              <label for="k-size">Size</label>
+              <div class="val">
+                <input id="k-size" type="range" min="0.1" max="1" step="0.02" [value]="face.size" aria-label="How big the words are"
+                  (change)="setFace(d, f, { size: num($event, face.size) })" />
+                <span class="hint">{{ round(face.size * 100) }}%</span>
+              </div>
               <label for="k-index">Corner</label>
               <div class="val"><input id="k-index" class="ue-input" [value]="face.index" maxlength="8" [placeholder]="face.kind === 'joker' || (face.image && face.fit === 'cover') ? 'none' : f.rank"
                 (change)="setFace(d, f, { index: val($event) })" />
@@ -217,6 +238,9 @@ export class DeckCards {
   protected readonly colors = COLORS;
   protected readonly kinds = KINDS;
   protected readonly fits = FITS;
+  protected readonly fonts = FONTS;
+  protected readonly weights = WEIGHTS;
+  protected readonly round = Math.round;
   protected readonly maxCopies = MAX_COPIES;
   /** The card chosen in Cards, by its face key. */
   protected readonly chosen = signal<string | null>(null);

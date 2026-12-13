@@ -58,8 +58,14 @@ export interface FaceDoc {
   /** A picture (data: URL): the whole face, or under the words. */
   image: string;
   fit: 'cover' | 'contain' | 'art';
-  /** Words across the middle: WILD. A line break for two lines. */
+  /** Words across the middle: WILD. A line break for two lines. `{rank}` is the card's own rank. */
   title: string;
+  /** What the words are set in: 'display' (Cinzel, a serif), 'sans' (Archivo), 'body' (Jost). */
+  font: 'display' | 'sans' | 'body';
+  /** How heavy they are. */
+  weight: 'regular' | 'bold' | 'heavy';
+  /** How big: their height as a fraction of the card's width; as big as fits, at most. */
+  size: number;
   /** What the corners say instead of the rank; '' as usual. Write `-` for none. */
   index: string;
   /** Its ink, `#rrggbb`; '' the suit's. */
@@ -75,7 +81,7 @@ const STANDARD_COLORS: Record<string, SuitColorDoc> = { spades: 'black', hearts:
 export const faceKey = (suit: string, rank: string) => `${suit}|${rank}`;
 
 export function newFace(kind: FaceDoc['kind'] = 'picture'): FaceDoc {
-  return { kind, image: '', fit: kind === 'words' ? 'art' : 'cover', title: kind === 'words' ? 'WILD' : '', index: '', ink: '' };
+  return { kind, image: '', fit: kind === 'words' ? 'art' : 'cover', title: kind === 'words' ? 'WILD' : '', font: 'display', weight: 'bold', size: 0.3, index: '', ink: '' };
 }
 
 /** The two jokers a pack comes with: a red and a black, drawn as the engine's. */
@@ -252,6 +258,8 @@ export function deckProblems(deck: DeckDoc): string[] {
 const COLORS: readonly SuitColorDoc[] = ['red', 'black', 'none'];
 const FACE_KINDS: readonly FaceDoc['kind'][] = ['standard', 'joker', 'picture', 'words'];
 const FITS: readonly FaceDoc['fit'][] = ['cover', 'contain', 'art'];
+const FONTS: readonly FaceDoc['font'][] = ['display', 'sans', 'body'];
+const WEIGHTS: readonly FaceDoc['weight'][] = ['regular', 'bold', 'heavy'];
 const rec = (v: unknown) => (v && typeof v === 'object' && !Array.isArray(v) ? v as Record<string, unknown> : {});
 const arr = (v: unknown) => (Array.isArray(v) ? v : []).map(rec);
 const s = (v: unknown, d = '') => (typeof v === 'string' ? v : d);
@@ -264,7 +272,8 @@ export function readFace(raw: unknown): FaceDoc {
   const o = rec(raw);
   return {
     kind: pick(o['kind'], FACE_KINDS, 'picture'), image: image(o['image']), fit: pick(o['fit'], FITS, 'cover'),
-    title: s(o['title']).slice(0, 40), index: s(o['index']).slice(0, 8), ink: hex(o['ink']),
+    title: s(o['title']).slice(0, 40), font: pick(o['font'], FONTS, 'display'), weight: pick(o['weight'], WEIGHTS, 'bold'),
+    size: Math.max(0.05, Math.min(1.2, n(o['size'], 0.3))), index: s(o['index']).slice(0, 8), ink: hex(o['ink']),
   };
 }
 

@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { deckCards, deckFaces, deckProblems, faceKey, faceLabel, jokerExtras, newFace, rankValueIn, suitColor } from './deck';
+import { deckCards, deckFaces, deckProblems, faceKey, faceLabel, jokerExtras, newFace, rankValueIn, readFace, suitColor } from './deck';
 import { type DeckDoc, newDeck, readProject, sceneDeck } from './project';
 import { klondike, prism } from './examples';
 import { compileScene } from './compile';
@@ -194,10 +194,20 @@ describe('Prism: a deck all its own', () => {
     expect(d.faces['coral|7'].title).toBe('{rank}');
     expect(style.faceArt?.['coral|7']?.title).toBe('7');
     expect(style.faceArt?.['teal|0']?.title).toBe('0');
+    // In a heavy sans, the numbers big.
+    expect(style.faceArt?.['teal|0']).toMatchObject({ font: 'sans', weight: 'heavy', size: 0.78 });
+    expect(style.faceArt?.['teal|Skip']).toMatchObject({ font: 'sans', weight: 'heavy', size: 0.5 });
     expect(readProject(JSON.parse(JSON.stringify(project))).scenes[0].decks[0]).toEqual(d);
   });
 
   it('compiles', () => {
     expect(compileScene(scene, project.pages).ok).toBe(true);
+  });
+});
+
+describe('a face read from an older project', () => {
+  it('keeps the lettering it always had: the display face, bold, at 0.3', () => {
+    expect(readFace({ kind: 'words', title: 'WILD' })).toMatchObject({ font: 'display', weight: 'bold', size: 0.3 });
+    expect(readFace({ kind: 'words', title: 'X', font: 'nope', weight: 'heavy', size: 9 })).toMatchObject({ font: 'display', weight: 'heavy', size: 1.2 });
   });
 });
