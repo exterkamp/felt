@@ -485,6 +485,10 @@ In the middle is a live table drawn with exactly these chips: a stack of
 each, a bank, a bet circle and a pot. Drop, Drop Ten, Toss, Bet to Pot, Pay
 Out, Nudge, Knock Over and Square Up try each move, and every chip can be
 dragged (the ones on it come too), flicked, or flicked hard to be tossed.
+Throw a stack hard and its chips fly apart, each on its own; **Thrown
+stacks** says what happens when they stop - Normal: each chip lies where it
+fell, no longer a stack; Sticky: they gather into a stack again where they
+came down.
 Changing the set rebuilds the table; everything else is felt on the next move.
 
 ## Tutorials

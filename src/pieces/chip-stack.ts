@@ -138,6 +138,12 @@ export interface ChipStackOptions extends Omit<ChipLayout, 'diameter'> {
   chips?: readonly number[];
   /** What it says when it is empty, for the game: a name, a seat. */
   label?: string;
+  /**
+   * Sticky: chips thrown off it come back together into a stack where they
+   * land, once they have stopped. Otherwise thrown chips stop being a stack -
+   * each lies where it fell, a stack of its own. Default false.
+   */
+  sticky?: boolean;
 }
 
 /** A hash of a string, for a stack's seed. */
@@ -151,6 +157,8 @@ export function seedOf(text: string): number {
 export class ChipStack {
   readonly id: string;
   label?: string;
+  /** Chips thrown off it gather into a stack again where they land (`ChipStackOptions.sticky`). */
+  sticky: boolean;
   private _x: number;
   private _y: number;
   /** Bottom first. Changed by the pieces' moves; read it, do not edit it. */
@@ -160,6 +168,7 @@ export class ChipStack {
   constructor(readonly host: StackHost, options: ChipStackOptions & { id: string }) {
     this.id = options.id;
     this.label = options.label;
+    this.sticky = options.sticky ?? false;
     this._x = options.x;
     this._y = options.y;
     this.layoutOptions = {

@@ -99,6 +99,12 @@ export interface PiecesDragOptions {
   toss?: (TossOptions & { from?: number }) | boolean;
   /** Dragging a die throws it, rolled from this seed source. Default Math.random. */
   dice?: false | (() => number);
+  /**
+   * Chips let go faster than this (units a second) are thrown: each flies
+   * on its own under the physics, and a stack comes apart in the air. Slower
+   * and a flicked stack slides as one. Default 700; false never throws.
+   */
+  throwFrom?: number | false;
 }
 
 export class Pieces implements StackHost {
@@ -517,6 +523,7 @@ export class Pieces implements StackHost {
     const flicks = options.flick === false ? undefined : options.flick ?? {};
     const tosses = options.toss === true ? {} : options.toss || undefined;
     const tossFrom = tosses?.from ?? 520;
+    const throwFrom = options.throwFrom === false ? Infinity : options.throwFrom ?? 700;
     /**
      * Where a flick at this velocity is going: the target it heads for most
      * nearly, within a cone and a reach, or else where the slide would stop.
@@ -615,6 +622,10 @@ export class Pieces implements StackHost {
       const targets = this.stackList.filter((s) => s !== was.from && accepts(group, s, was.from));
       const over = targets.find((s) => s.contains(at, 6));
       if (over) { void this.move(group, over, { by: 'drag', arc: 6 }); return; }
+      if (group.length > 1 && speed > throwFrom) {
+        void this.throwChips(group, was.from, pointer.velocity, targets);
+        return;
+      }
       if (tosses && group.length === 1 && speed > tossFrom) {
         // Off the thumb: over and over through the air, and into the stack
         // it was flicked at - or flat on the felt where it was going.
@@ -694,6 +705,62 @@ export class Pieces implements StackHost {
   }
 
   /** Chips let go of: into a stack, or a new one where they lie. */
+  /**
+   * Chips thrown: each under the physics on its own, with the throw's speed -
+   * the higher in the stack, the more of it, and each a little off line - so
+   * they come apart in the air, tumble and slide. Once all have stopped: off
+   * a sticky stack they gather into a stack where they came down (onto one
+   * there, if it takes them); off any other, each is a stack of its own,
+   * lying where it fell.
+   */
+  throwChips(group: readonly Chip[], from: ChipStack | undefined, velocity: { x: number; y: number },
+    targets: readonly ChipStack[] = this.stackList.filter((s) => s !== from)): Promise<void> {
+    const motion = ChipMotion.of(this.board);
+    const r = seeded(seedOf(`throw:${++this.serial}:${group.length}`));
+    const n = group.length;
+    const speed = Math.hypot(velocity.x, velocity.y);
+    const motions = group.map((_, i) => {
+      const k = 0.7 + 0.6 * (n > 1 ? i / (n - 1) : 0.5);
+      const turn = (r() - 0.5) * 0.35;
+      const vx = (velocity.x * Math.cos(turn) - velocity.y * Math.sin(turn)) * k;
+      const vy = (velocity.x * Math.sin(turn) + velocity.y * Math.cos(turn)) * k;
+      return {
+        vx, vy, vz: speed * (0.08 + 0.12 * r()),
+        wx: (r() - 0.5) * 30, wy: (r() - 0.5) * 30, wz: (r() - 0.5) * 12,
+      };
+    });
+    for (const chip of group) chip.depth = PIECE_FLYING_DEPTH + 50_000;
+    const sticky = from?.sticky ?? false;
+    const value = group.reduce((t, c) => t + c.value, 0);
+    return motion.scatter(group, motions).then(() => {
+      const live = group.filter((c) => !c.isDestroyed);
+      if (!live.length) return;
+      if (sticky) {
+        // Together again: where most of them came down.
+        const at = { x: live.reduce((t, c) => t + c.x, 0) / live.length, y: live.reduce((t, c) => t + c.y, 0) / live.length };
+        const onto = targets.find((s) => s.contains(at, 6));
+        const into = onto ?? this.stack({ x: at.x, y: at.y, sticky: true });
+        for (const c of live) {
+          c.lying = undefined;
+          // Turned face up again on the way, not flipped over on landing.
+          const full = Math.PI * 2;
+          this.board.tweens.add({ targets: c, tilt: Math.round(c.tilt / full) * full, turn: Math.round(c.turn / full) * full, duration: 260, ease: 'Cubic.easeOut' });
+        }
+        void this.move(live, into, { by: 'throw', arc: 10, stagger: 35, duration: 260 });
+      } else {
+        // Each where it fell: no longer a stack, every chip its own.
+        for (const chip of live) {
+          const own = this.stack({ x: chip.x, y: chip.y });
+          own.adopt(chip);
+          own.layout();
+        }
+        this.emit('move', { chips: live, from, to: live[0].stack!, value, by: 'throw' });
+      }
+      from?.layout(140);
+      if (from && from.empty && /^stack-\d+$/.test(from.id)) this.stackList.splice(this.stackList.indexOf(from), 1);
+    });
+  }
+
   private settleGroup(group: Chip[], from: ChipStack | undefined, into: ChipStack | undefined,
     at: { x: number; y: number }, by: string): void {
     if (into === from && from) {

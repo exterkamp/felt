@@ -59,6 +59,13 @@ const PHYSICS: Slider[] = [
             <option value="">Start from a set…</option>
             @for (p of presets; track p.id) { <option [value]="p.id">{{ p.name }}</option> }
           </select>
+          <label class="sticky" for="ce-sticky" title="Thrown chips: sticky stacks gather them into a stack again where they land; normal ones leave each chip where it fell">
+            Thrown stacks
+            <select id="ce-sticky" class="ue-select" [value]="sticky() ? 'sticky' : 'normal'" (change)="setSticky($any($event.target).value === 'sticky')">
+              <option value="normal">Normal: scatter</option>
+              <option value="sticky">Sticky: gather</option>
+            </select>
+          </label>
           <button class="ue-btn" type="button" (click)="rebuild()" title="A fresh table: every chip back where it began">
             <span class="material-symbols-outlined" aria-hidden="true">restart_alt</span>Reset Table</button>
         </div>
@@ -183,6 +190,8 @@ const PHYSICS: Slider[] = [
     .count { color: var(--ue-text-3); font-size: 11px; }
     .spacer { flex: 1; }
     .preset { width: auto; }
+    .sticky { display: flex; align-items: center; gap: 4px; font-size: 11px; color: var(--ue-text-2); }
+    .sticky select { width: auto; }
     .set, .tuning { overflow-y: auto; min-height: 0; background: var(--ue-panel); }
     .set { border-inline-end: 1px solid var(--ue-line); }
     .tuning { border-inline-start: 1px solid var(--ue-line); }
@@ -227,7 +236,9 @@ export class ChipEditor {
   readonly chosen = signal(0);
   readonly picked = computed(() => this.chips()?.denominations[this.chosen()] ?? null);
   readonly problems = computed(() => { const c = this.chips(); return c ? chipProblems(c) : []; });
-  readonly note = signal('Drag a chip, flick it, or try the buttons below.');
+  readonly note = signal('Drag a chip, flick it, or throw a stack hard - or try the buttons below.');
+  /** Whether the table's stacks are sticky: thrown chips gather again where they land. */
+  readonly sticky = signal(false);
 
   /** What rebuilds the table: the set, and the size and thickness of a chip. */
   private readonly design = computed(() => {
@@ -293,6 +304,7 @@ export class ChipEditor {
     this.bet = pieces.stack({ id: 'bet', x: BET.x, y: BET.y });
     this.pot = pieces.stack({ id: 'pot', x: POT.x, y: POT.y, messy: 1 });
     pieces.draggable({ toss: true });
+    for (const s of pieces.stacks) s.sticky = this.sticky();
     this.apply(c);
     (window as unknown as { __chipEditor?: unknown }).__chipEditor = { board, pieces, rack: this.rack, bank: this.bank, bet: this.bet, pot: this.pot, motion: () => ChipMotion.of(board) };
   }
@@ -357,6 +369,12 @@ export class ChipEditor {
   squareUp(): void {
     for (const s of this.pieces?.stacks ?? []) s.squareUp(320);
     this.note.set('Squared up.');
+  }
+
+  setSticky(on: boolean): void {
+    this.sticky.set(on);
+    for (const s of this.pieces?.stacks ?? []) s.sticky = on;
+    this.note.set(on ? 'Sticky: a thrown stack comes back together where it lands.' : 'Normal: a thrown stack scatters, each chip where it fell.');
   }
 
   // --- the set -----------------------------------------------------------------------

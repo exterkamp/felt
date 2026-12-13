@@ -96,6 +96,22 @@ describe('chip physics', () => {
     expect(stack.flat).toBe(true);
   });
 
+  it('the rails hold a chip thrown hard on the table, and it bounces back off them', () => {
+    const w = new ChipWorld();
+    w.bounds = { left: 0, top: 0, right: 300, bottom: 200 };
+    const c = w.add({ x: 150, y: 100, z: 20, radius: R, thickness: T, vx: 4000, vy: -1500 });
+    let reversed = false;
+    for (let k = 0; k < 1200 && !w.settled; k++) {
+      w.step();
+      if (c.vx < 0) reversed = true;
+    }
+    expect(reversed).toBe(true);
+    expect(c.x).toBeGreaterThanOrEqual(R - 1);
+    expect(c.x).toBeLessThanOrEqual(300 - R + 1);
+    expect(c.y).toBeGreaterThanOrEqual(R - 1);
+    expect(c.y).toBeLessThanOrEqual(200 - R + 1);
+  });
+
   it('its pose draws the rotation it has: angle, tilt and turn back as they went in', () => {
     const w = new ChipWorld();
     const c = w.add({ x: 5, y: 6, z: 50, radius: R, thickness: T, angle: 40, tilt: 0.3, turn: -0.5 });

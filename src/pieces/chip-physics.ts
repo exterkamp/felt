@@ -281,6 +281,13 @@ export class ChipWorld {
   bounceChip: number;
   frictionTable: number;
   frictionChip: number;
+  /**
+   * The rails round the table: chips are held inside these, in board units,
+   * and bounce off them as off a cushion. Default none - an open table.
+   */
+  bounds?: { left: number; top: number; right: number; bottom: number };
+  /** How much a chip bounces off a rail, 0-1. */
+  bounceRail = 0.35;
   /** Steps taken, since it was made. */
   steps = 0;
   /** Seconds owed to the next step. */
@@ -323,7 +330,7 @@ export class ChipWorld {
     let table = false;
     for (const c of this.contacts) {
       if (c.a === body && c.under) return c.b;
-      if (c.a === body && !c.b) table = true;
+      if (c.a === body && !c.b && c.nz > 0.5) table = true;
     }
     return table ? null : undefined;
   }
@@ -552,6 +559,24 @@ export class ChipWorld {
       if (sum.weight > 0) {
         const [px, py, pz, depth] = sum.point();
         this.addContact(b, null, px, py, pz, 0, 0, 1, depth, this.bounceTable, this.frictionTable);
+      }
+    }
+    // The rails: the furthest point of a chip past each, pushed back in.
+    const rails = this.bounds;
+    if (rails) {
+      for (const b of this.bodies) {
+        if (!moves(b)) continue;
+        const ex = extent(b, 0), ey = extent(b, 1);
+        const walls: [number, number, number][] = [
+          [rails.left - (b.x - ex), 1, 0], [(b.x + ex) - rails.right, -1, 0],
+          [rails.top - (b.y - ey), 0, 1], [(b.y + ey) - rails.bottom, 0, -1],
+        ];
+        for (const [depth, nx, ny] of walls) {
+          if (depth <= 0) continue;
+          const px = nx > 0 ? b.x - ex : nx < 0 ? b.x + ex : b.x;
+          const py = ny > 0 ? b.y - ey : ny < 0 ? b.y + ey : b.y;
+          this.addContact(b, null, px, py, b.z, nx, ny, 0, depth, this.bounceRail, this.frictionTable);
+        }
       }
     }
     const bodies = this.bodies;

@@ -888,6 +888,21 @@ check(await until(`${ce}.bet.count === 10 && !${ce}.motion().busy && ${ce}.bet.c
 await clickText('Knock Over', 'app-chip-editor .play button');
 check(await until(`${ce}.motion().busy`, 2000), 'Knock Over: the tallest stack moves under the physics');
 check(await until(`!${ce}.motion().busy && ${ce}.rack.some((s) => s.spilled)`, 15000), 'and comes to rest spilled across the felt');
+// Thrown hard, a stack comes apart in the air: off a normal stack each chip lies where it fell, a stack of its own;
+// off a sticky one they gather into a stack again where they came down.
+await evaluate(`(() => { const s = ${ce}.rack[1]; void ${ce}.pieces.throwChips([...s.chips], s, { x: 1400, y: 900 }); })()`);
+check(await until(`${ce}.motion().busy`, 2000) && await until(`!${ce}.motion().busy && !${ce}.pieces.busy && ${ce}.rack[1].empty`, 20000)
+  && await evaluate(`${ce}.pieces.stacks.filter((s) => /^stack-/.test(s.id) && s.count === 1).length >= 10`),
+  'a normal stack thrown hard scatters: every chip lies where it fell, each a stack of its own');
+check(await evaluate(`${ce}.pieces.stacks.flatMap((s) => s.chips).every((c) => c.x >= 0 && c.x <= ${ce}.board.width && c.y >= 0 && c.y <= ${ce}.board.height)`),
+  'and none leaves the table: its edge is a rail');
+await evaluate(`(() => { const s = document.querySelector('#ce-sticky'); s.value = 'sticky'; s.dispatchEvent(new Event('change', { bubbles: true })); })()`);
+await evaluate(`(() => { const s = ${ce}.rack[2]; window.__thrown = [...s.chips]; void ${ce}.pieces.throwChips([...s.chips], s, { x: -1200, y: 900 }); })()`);
+// Together again in one stack - a new one, or one already where they came down.
+check(await until(`${ce}.motion().busy`, 2000) && await until(`!${ce}.motion().busy && !${ce}.pieces.busy && ${ce}.rack[2].empty && window.__thrown.every((c) => c.lying)`, 25000)
+  && await evaluate(`(() => { const t = window.__thrown; const s = t[0].stack; return !!s && t.every((c) => c.stack === s && !c.loose && c.lying); })()`),
+  'a sticky stack thrown hard scatters, then gathers into a stack again where it came down');
+await evaluate(`(() => { const s = document.querySelector('#ce-sticky'); s.value = 'normal'; s.dispatchEvent(new Event('change', { bubbles: true })); })()`);
 await evaluate(`(() => { const s = document.querySelector('#ce-view'); s.value = '30'; s.dispatchEvent(new Event('input', { bubbles: true })); s.dispatchEvent(new Event('change', { bubbles: true })); })()`);
 check(await until(`__editor.store.project().chips.view === 30 && ${ce}.board.services.get('chip-view').elevation === 30`, 2000),
   'the view angle is the project\'s, and the table is seen at it at once');

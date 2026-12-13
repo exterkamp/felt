@@ -35,7 +35,10 @@ export class ChipMotion {
   private readonly waiting = new Map<ChipBody, (() => void)[]>();
   private running = false;
 
-  private constructor(private readonly board: Board) {}
+  private constructor(private readonly board: Board) {
+    // The table's edge is a rail: nothing is thrown off the board.
+    this.world.bounds = { left: 0, top: 0, right: board.width, bottom: board.height };
+  }
 
   /** The board's, made on first use. */
   static of(board: Board): ChipMotion {
@@ -153,6 +156,17 @@ export class ChipMotion {
     return new Promise((resolve) => this.freeDone.push(resolve));
   }
 
+  /**
+   * Throws chips each on its own: every one a body of its own from where it
+   * is, moving as given - so a stack thrown hard comes apart in the air and
+   * its chips land and slide where each goes. Resolves when they have all
+   * stopped; then each has `lying` set to where it lies.
+   */
+  scatter(chips: readonly Chip[], motions: readonly Motion[]): Promise<void> {
+    chips.forEach((chip, i) => this.free.add(this.release(chip, motions[i] ?? {})));
+    return new Promise((resolve) => this.freeDone.push(resolve));
+  }
+
   /** Shoved chips all stopped: each lies where it is, and is its stack's again. */
   private release_(): void {
     if (!this.free.size) return;
@@ -171,8 +185,7 @@ export class ChipMotion {
   private absorb(): void {
     for (const [key, landing] of this.landings) {
       for (const body of [...landing.coming]) {
-        const under = this.world.support(body);
-        const onIt = landing.held ? under === landing.held : under === null;
+        const onIt = lyingOn(body, landing.held);
         const still = body.asleep || (body.flat && Math.hypot(body.vx, body.vy, body.vz) < 15 && Math.hypot(body.wx, body.wy, body.wz) < 1.5);
         if (!onIt || !still) {
           // Fallen off, or come to rest somewhere else: it lies where it lies.
@@ -319,4 +332,17 @@ export class ChipMotion {
 /** Where a chip is now, as a place to lie. */
 function lyingOf(chip: Chip): NonNullable<Chip['lying']> {
   return { x: chip.x, y: chip.y, z: chip.z, angle: chip.angle, tilt: chip.tilt, turn: chip.turn };
+}
+
+/**
+ * Whether a body lies on another (or, with none, on the felt): over its face
+ * and within a unit of its top - by where they are, not by a contact, which
+ * comes and goes from one substep to the next as a resting chip presses in
+ * and is pushed out.
+ */
+function lyingOn(body: ChipBody, under: ChipBody | undefined): boolean {
+  const bottom = body.z - body.half * Math.abs(body.m[8]);
+  if (!under) return Math.abs(bottom) < 1;
+  const top = under.z + under.half;
+  return Math.hypot(body.x - under.x, body.y - under.y) < under.radius && Math.abs(bottom - top) < 1;
 }

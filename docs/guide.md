@@ -484,6 +484,13 @@ pieces.restore(saved);
   `ChipWorld`, a small deterministic rigid-body world for chips alone
   (position-based, substepped, a stack one body until it breaks), stepped
   on the board's clock by `ChipMotion`. `settle: false` on a move skips it.
+- **Thrown chips fly apart.** Let go of a stack fast (`throwFrom`, 700 units
+  a second) and every chip is its own body, flying, tumbling and sliding its
+  own way - off the table's edge, which is a rail. What then depends on the
+  stack: a **sticky** one (`sticky: true`) gathers its chips into a stack
+  again where they came down; any other stops being a stack, and each chip
+  lies where it fell, a stack of its own. `pieces.throwChips(chips, from,
+  velocity)` does the same from code.
 - **Tokens**: a disc or a pill with a label - `D`, `SB`, `PASS` - or a plain
   player colour. `moveTo` slides one, lifted a little; dragged it can be
   flicked.
