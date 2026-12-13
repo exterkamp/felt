@@ -1369,6 +1369,38 @@ await shot('15b-prism-play');
 check(await evaluate(`__editor.store.lines().every((l) => l.level !== 'error')`), 'no script errors');
 await clickText('Stop', '.toolbar button');
 
+// --- a deck of numbers: Hot Streak --------------------------------------------
+console.log('\nHot Streak: press your luck on a deck of numbers');
+await sleep(600);
+await send('Page.navigate', { url: `${host}/` });
+await until(`!!document.querySelector('app-menu-page h1')`);
+await clickText('Card Games', 'button.cat');
+await until(`[...document.querySelectorAll('.tile-name')].some((t) => t.textContent.trim() === 'Hot Streak')`, 3000);
+await evaluate(`[...document.querySelectorAll('.tile')].find((t) => t.querySelector('.tile-name')?.textContent.trim() === 'Hot Streak').click()`);
+await sleep(200);
+await clickText('Make a Copy');
+check(await until(`__editor?.store.project()?.name === 'Hot Streak' && !!__editor.viewport()?.board`, 8000), 'Hot Streak opens in the editor');
+await evaluate(`__editor.store.select({ kind: 'deck', id: 'streak' })`);
+check(await until(`document.querySelector('app-deck-details .type')?.textContent.includes('94 cards') && !document.querySelector('app-deck-cards .problems')`, 3000),
+  'its deck is 94 cards, every one an extra - 0 to 12 as many as each says, bonuses, actions - with no problems');
+await clickText('Play', '.toolbar button');
+const hs = `__editor.viewport().session().game`;
+check(await until(`${hs}?.turn?.id === 'you' && ${hs}.state.status?.you === 'in'`, 15000), 'played: your turn, everyone in');
+// Flip till something happens: a card on your line, and the turn goes round the computers and back - or the round ends.
+const flipAt = await evaluate(`(() => { const b = __editor.store.scene().buttons.find((x) => x.name === 'flipButton'); return { x: b.x, y: b.y }; })()`);
+await tapBoard(flipAt.x, flipAt.y);
+check(await until(`${hs}.table.zone('mine').cards.length + ${hs}.table.zone('discard').cards.length >= 1`, 5000), 'Flip turns a card onto your line');
+check(await until(`(${hs}.turn?.id === 'you' && !${hs}.thinking && !${hs}.state.busy) || ${hs}.state.choosing || ${hs}.won || ${hs}.lost`, 25000),
+  'the computers flip or stay, and it comes back round');
+// What the line is worth is said by its label: its numbers, its bonuses.
+const hsLine = await evaluate(`(() => { const g = ${hs}; const cards = g.table.zone('mine').cards.map((c) => c.card);
+  return { ranks: cards.map((c) => c.rank), status: g.state.status.you, label: __editor.viewport().session().game.state && g.state.totals.you }; })()`);
+check(hsLine.status !== 'in' || hsLine.ranks.length >= 1, `your line after the round goes round: ${hsLine.ranks.join(' ') || '(cleared)'} (${hsLine.status})`);
+await sleep(800);
+await shot('16-hot-streak');
+check(await evaluate(`__editor.store.lines().every((l) => l.level !== 'error')`), 'no script errors');
+await clickText('Stop', '.toolbar button');
+
 // --- a phone ------------------------------------------------------------------
 console.log('\non a phone');
 await viewport(412, 915, true);

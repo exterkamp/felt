@@ -3,8 +3,9 @@
 Make a card game in the browser, on felt: lay out the table, script its
 rules, play it, and keep it as one project file. Klondike (solitaire),
 Crazy Eights (you against two computers), Go Fish, Blackjack (a two-colour shoe,
-spawned fresh) and Prism (a shedding game on a deck all its own: four colours,
-Skip, Turn, +2 and wilds) ship as examples made entirely in the studio.
+spawned fresh), Prism (a shedding game on a deck all its own: four colours,
+Skip, Turn, +2 and wilds) and Hot Streak (press your luck on a deck of numbers,
+as many of each as it says) ship as examples made entirely in the studio.
 
 An Angular 22 app (Material 3, NgRx SignalStore, zoneless) in its own
 workspace here, compiling the engine straight from `../src` (tsconfig `paths`)
@@ -448,6 +449,16 @@ URLs in the project. The rules are Crazy Eights' shape - match colour or
 number, draw and play or Pass - with a +2 or +4 drawing the next player's
 cards before passing over them, and a Last card! button: down to two on
 your turn, press it before you play, or draw two when you get down to one.
+
+**Hot Streak** is the other: a deck with no suits at all, every card an extra
+- `0` to `12`, as many of each as its number (counts), `+2` to `+10` and `x2`,
+and three each of `Lock`, `Rush` and `Shield` over pictures: 94. Each number
+is drawn as `{rank}` in a heavy sans in its own ink. On your turn Flip a card
+onto your line or Stay and bank it; a number your line has already busts you,
+seven different ones end the round with 15 more. Lock and Rush are aimed at
+anyone still in (three buttons when it is yours to aim), a Shield saves one
+bust. The computers count the deck: they stay when the chance of a repeat is
+high for what they would lose. First to 200.
 
 ## Tutorials
 

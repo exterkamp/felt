@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import { deckCards, deckFaces, deckProblems, faceKey, faceLabel, jokerExtras, newFace, rankValueIn, readFace, suitColor } from './deck';
 import { type DeckDoc, newDeck, readProject, sceneDeck } from './project';
-import { klondike, prism } from './examples';
+import { hotStreak, klondike, prism } from './examples';
 import { compileScene } from './compile';
 import { cardHelpers as helpers } from '../runtime/helpers';
 
@@ -209,5 +209,34 @@ describe('a face read from an older project', () => {
   it('keeps the lettering it always had: the display face, bold, at 0.3', () => {
     expect(readFace({ kind: 'words', title: 'WILD' })).toMatchObject({ font: 'display', weight: 'bold', size: 0.3 });
     expect(readFace({ kind: 'words', title: 'X', font: 'nope', weight: 'heavy', size: 9 })).toMatchObject({ font: 'display', weight: 'heavy', size: 1.2 });
+  });
+});
+
+describe('Hot Streak: a deck of numbers, as many of each as it says', () => {
+  const project = hotStreak();
+  const d = project.scenes[0].decks[0];
+  const cards = deckCards(d);
+
+  it('is 94 cards: one 0, then one 1 up to twelve 12s; five bonuses and a x2; three each of Lock, Rush, Shield', () => {
+    expect(cards).toHaveLength(94);
+    expect(deckProblems(d)).toEqual([]);
+    for (let n = 0; n <= 12; n++) expect(cards.filter((c) => c.rank === String(n))).toHaveLength(Math.max(1, n));
+    expect(cards.filter((c) => /^\+/.test(c.rank)).map((c) => c.value)).toEqual([2, 4, 6, 8, 10]);
+    for (const a of ['Lock', 'Rush', 'Shield']) expect(cards.filter((c) => c.rank === a)).toHaveLength(3);
+    // No suits: every card an extra, with its worth.
+    expect(cards.every((c) => c.suit === '')).toBe(true);
+    expect(cards.find((c) => c.rank === '12')!.value).toBe(12);
+    expect(new Set(cards.map((c) => c.id)).size).toBe(94);
+  });
+
+  it('draws every card its own way: numbers in their ink, the actions over pictures', () => {
+    const style = deckStyle(d);
+    expect(style.faceArt?.['|12']).toMatchObject({ title: '12', font: 'sans', weight: 'heavy' });
+    expect(style.faceArt?.['|0']?.ink).not.toBe(style.faceArt?.['|12']?.ink);
+    expect(style.faceArt?.['|Rush']?.image?.startsWith('data:image/svg+xml,')).toBe(true);
+  });
+
+  it('compiles', () => {
+    expect(compileScene(project.scenes[0], project.pages).ok).toBe(true);
   });
 });

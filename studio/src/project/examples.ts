@@ -3,7 +3,7 @@ import {
   type DeckDoc, EMPTY_SCENE, type LabelDoc, PROJECT_FORMAT, type PageDoc, type ProjectDoc, type SceneDoc, type WidgetDoc, type ZoneDoc, newDeck, newId, newLabel, newZone,
   styleKindOf, type OptionDoc,
 } from './project.js';
-import { type FaceDoc, type RankDoc, faceKey, newFace } from './deck.js';
+import { type ExtraDoc, type FaceDoc, type RankDoc, faceKey, newFace } from './deck.js';
 import { PARTICLE_PRESETS, particleFrom } from './particles.js';
 import type { StatDoc } from './stats.js';
 import { type SpotDoc, type StepDoc, type TutorialDoc, newStep } from './tutorial.js';
@@ -1454,6 +1454,390 @@ export function prism(): ProjectDoc {
 }
 // #endregion
 
+// #region Hot Streak: press your luck on a deck of numbers
+const STREAK_SCRIPT = `// Hot Streak: you against West and East, on a deck all its own
+// (Outliner › Decks › streak): the numbers 0 to 12, as many of each as it
+// says (one 12 ... twelve 12s), the bonuses +2 to +10 and ×2, and three
+// each of Lock, Rush and Shield. First to 200 wins.
+//
+// On your turn, Flip a card onto your line - or Stay, and bank what your line
+// is worth. Flip a number already in your line and you bust: nothing this
+// round. Seven different numbers and the round ends at once, with 15 more.
+// A Lock stops a player where they are (they bank); a Rush makes a player flip
+// three in a row; a Shield saves you from one bust. Lock and Rush go on
+// anyone still in - you choose who.
+//
+// Every card is the deck's: card.rank is '0'-'12', '+2'-'+10', 'x2', 'Lock',
+// 'Rush' or 'Shield', and rank(card) is a number's worth.
+
+const TARGET = 200;
+const face = (c) => c.card ?? c;
+const lineOf = (seat) => seat.zones[0];
+const isNumber = (c) => /^\\d+$/.test(face(c).rank);
+const isBonus = (c) => /^\\+\\d+$/.test(face(c).rank) || face(c).rank === 'x2';
+const numbersIn = (seat) => lineOf(seat).cards.filter(isNumber).map((c) => face(c).rank);
+const active = (seat) => state.status[seat.id] === 'in';
+
+/** What a line is worth: its numbers (doubled by a ×2), its bonuses, and 15 for seven different numbers. */
+function worth(seat) {
+  if (state.status[seat.id] === 'bust') return 0;
+  const cards = lineOf(seat).cards.map(face);
+  let sum = cards.filter(isNumber).reduce((n, c) => n + rank(c), 0);
+  if (cards.some((c) => c.rank === 'x2')) sum *= 2;
+  sum += cards.filter((c) => /^\\+\\d+$/.test(c.rank)).reduce((n, c) => n + Number(c.rank.slice(1)), 0);
+  if (new Set(cards.filter(isNumber).map((c) => c.rank)).size >= 7) sum += 15;
+  return sum;
+}
+
+const WORDS = { in: '', stayed: 'banked', locked: 'locked', bust: 'BUST' };
+function show() {
+  for (const [seat, label] of [[you, myScore], [west, westScore], [east, eastScore]]) {
+    const how = WORDS[state.status[seat.id]] ?? '';
+    const shield = state.shield[seat.id] ? ' · shield' : '';
+    label.text = \`\${seat.title} · \${state.totals[seat.id]} + \${worth(seat)}\${how ? ' · ' + how : ''}\${shield}\`;
+    label.color = state.status[seat.id] === 'bust' ? '#ff8a7a' : whoseTurn() === seat ? '#ffd166' : '#d8e6ea';
+  }
+  const mine = whoseTurn() === you && active(you) && !state.choosing && !state.busy;
+  flipButton.visible = stayButton.visible = mine;
+  const picking = state.choosing && state.choosing.by === 'you';
+  for (const [b, seat] of [[aimYou, you], [aimWest, west], [aimEast, east]]) {
+    b.visible = !!picking;
+    b.enabled = !!picking && active(seat);
+  }
+  if (picking) say(\`\${state.choosing.action}! Who gets it? (Anyone still in - you too.)\`);
+}
+
+async function setup() {
+  state.totals = { you: 0, west: 0, east: 0 };
+  state.round = 1;
+  state.starter = 0;
+  newRound();
+}
+
+function newRound() {
+  state.status = { you: 'in', west: 'in', east: 'in' };
+  state.shield = { you: false, west: false, east: false };
+  state.choosing = null;
+  state.busy = false;
+  state.over = false;
+  show();
+}
+
+/** The top of the stock, the discard shuffled back under it when it runs out. */
+async function drawTop() {
+  if (!stock.size && discard.size) await move(shuffle(discard.cards), stock, { duration: 200 });
+  return stock.top;
+}
+
+/**
+ * Flips one card onto a seat's line and does what it says. Answers 'wait'
+ * when you have to choose who a Lock or Rush goes to, 'end' when the round
+ * is over, else 'ok'. In a Rush, a Lock or Rush flipped is lost.
+ */
+async function flipFor(seat, inRush = false) {
+  const card = await drawTop();
+  if (!card) return 'ok';
+  await move(card, lineOf(seat), { arc: 14, duration: 260 });
+  const c = face(card);
+  if (isNumber(c)) {
+    const dupes = lineOf(seat).cards.filter((x) => isNumber(x) && face(x).rank === c.rank);
+    if (dupes.length > 1) {
+      if (state.shield[seat.id]) {
+        const shield = lineOf(seat).cards.find((x) => face(x).rank === 'Shield');
+        state.shield[seat.id] = false;
+        float('Shielded!', lineOf(seat), 'gain');
+        record('shielded', { seat: seat.id });
+        await move([card, shield].filter(Boolean), discard, { duration: 240 });
+      } else {
+        state.status[seat.id] = 'bust';
+        float('Bust!', lineOf(seat), 'loss');
+        record('bust', { seat: seat.id, number: c.rank });
+      }
+    } else if (new Set(numbersIn(seat)).size >= 7) {
+      float('Hot streak! +15', lineOf(seat), 'gain');
+      record('streak', { seat: seat.id });
+      show();
+      await endRound();
+      return 'end';
+    }
+  } else if (c.rank === 'Shield') {
+    if (!state.shield[seat.id]) state.shield[seat.id] = true;
+    else {
+      // One is all a player may hold: the second goes to someone still in without one - or away.
+      const to = seats.find((s) => s !== seat && active(s) && !state.shield[s.id]);
+      if (to) { state.shield[to.id] = true; float(\`Shield to \${to.title}\`, lineOf(to), 'gain'); await move(card, lineOf(to), { arc: 14 }); }
+      else await move(card, discard);
+    }
+  } else if (c.rank === 'Lock' || c.rank === 'Rush') {
+    if (inRush) {
+      float(\`\${c.rank} lost in the rush\`, lineOf(seat), 'loss');
+      await move(card, discard);
+    } else if (seat === you) {
+      state.choosing = { action: c.rank, by: 'you' };
+      show();
+      return 'wait';
+    } else {
+      await act(c.rank, aimFor(seat, c.rank), card);
+      if (state.over) return 'end';
+    }
+  }
+  show();
+  return 'ok';
+}
+
+/** A Lock or a Rush, on the seat chosen. */
+async function act(action, target, card) {
+  if (card) await move(card, discard, { duration: 220 });
+  if (action === 'Lock') {
+    state.status[target.id] = 'locked';
+    float(\`\${target.title} locked: \${worth(target)}\`, lineOf(target), 'loss');
+    record('lock', { seat: target.id });
+  } else {
+    float(\`\${target.title}: Rush!\`, lineOf(target), 'gain');
+    record('rush', { seat: target.id });
+    for (let i = 0; i < 3 && active(target) && !state.over; i++) {
+      await wait(250);
+      if ((await flipFor(target, true)) === 'end') return;
+    }
+  }
+  show();
+}
+
+/** You chose who the Lock or Rush goes to (a target button's onPress). */
+async function aim(seat) {
+  if (!state.choosing || !active(seat)) return;
+  const action = state.choosing.action;
+  state.choosing = null;
+  const card = lineOf(you).cards.find((x) => face(x).rank === action);
+  state.busy = true;
+  show();
+  await act(action, seat, card);
+  state.busy = false;
+  if (!state.over) await passOn();
+}
+
+/** The turn goes to the next player still in - or, with none, the round ends. */
+async function passOn() {
+  show();
+  if (state.over) return;
+  for (let k = 1; k <= seats.length; k++) {
+    const next = turns.after(k);
+    if (next && active(next)) { nextTurn(next); return; }
+  }
+  await endRound();
+}
+
+/** Scores the lines, clears the table, and deals the next round - or ends the game at 200. */
+async function endRound() {
+  if (state.over) return;
+  state.over = true;
+  for (const seat of seats) state.totals[seat.id] += worth(seat);
+  record('round', { you: worth(you), west: worth(west), east: worth(east) });
+  show();
+  const best = [...seats].sort((a, b) => state.totals[b.id] - state.totals[a.id])[0];
+  if (state.totals[best.id] >= TARGET) {
+    if (best === you) { state.winner = 'you'; say(\`You win with \${state.totals.you}!\`); }
+    else { lose(\`\${best.title} wins with \${state.totals[best.id]}. Better luck next time!\`); return; }
+  }
+  await wait(1400);
+  await move(seats.flatMap((s) => lineOf(s).cards), discard, { duration: 260 });
+  if (state.winner) return;
+  state.round++;
+  state.starter = (state.starter + 1) % seats.length;
+  newRound();
+  say(\`Round \${state.round}: \${seats[state.starter].title} starts.\`);
+  nextTurn(seats[state.starter]);
+}
+
+function onTurn(seat) {
+  // A computer out of the round passes in its own aiTurn; you, here.
+  if (!seat.ai && !active(seat)) { passOn(); return; }
+  show();
+}
+
+/** Flip (the button). */
+async function flipForYou() {
+  if (whoseTurn() !== you || !active(you) || state.choosing || state.busy) return;
+  state.busy = true;
+  show();
+  const how = await flipFor(you);
+  state.busy = false;
+  if (how === 'wait') { show(); return; }
+  if (how !== 'end') await passOn();
+}
+
+/** Stay (the button): bank the line. */
+function stayForYou() {
+  if (whoseTurn() !== you || !active(you) || state.choosing || state.busy) return;
+  state.status.you = 'stayed';
+  float(\`Banked \${worth(you)}\`, lineOf(you), 'gain');
+  passOn();
+}
+
+/** The chance the next card busts this seat: how many of the stock's numbers its line has already. */
+function risk(seat) {
+  if (state.shield[seat.id] || !stock.size) return 0;
+  const mine = new Set(numbersIn(seat));
+  return stock.cards.filter((c) => isNumber(c) && mine.has(face(c).rank)).length / stock.size;
+}
+
+/** Who a computer aims a Lock or a Rush at: the leader still in for a Lock (itself, with a good line and none else in), the biggest line for a Rush. */
+function aimFor(seat, action) {
+  const others = seats.filter((s) => s !== seat && active(s));
+  if (!others.length) return seat;
+  const by = (f) => [...others].sort((a, b) => f(b) - f(a))[0];
+  return action === 'Lock' ? by((s) => state.totals[s.id] + worth(s)) : by((s) => worth(s));
+}
+
+function isWon() {
+  return state.winner === 'you';
+}
+`;
+
+const STREAK_COMPUTER_SCRIPT = `// A computer's nerve - West's and East's alike: flip while the chance of a
+// bust is small and the line still small; stay when either grows - or when
+// what it has banks the game.
+function onTurn() {
+  if (active(self)) say(\`\${self.title} is thinking…\`);
+}
+
+async function aiTurn() {
+  if (!active(self)) { await passOn(); return; }
+  const line = worth(self);
+  const p = risk(self);
+  const wins = state.totals[self.id] + line >= TARGET;
+  const stop = wins || p >= 0.32 || (line >= 30 && p > 0.18) || (line >= 45 && p > 0.08);
+  if (stop && line > 0) {
+    state.status[self.id] = 'stayed';
+    float(\`Banked \${line}\`, lineOf(self), 'gain');
+    record('stay', { seat: self.id, worth: line });
+    await passOn();
+    return;
+  }
+  const how = await flipFor(self);
+  if (how !== 'end') await passOn();
+}
+`;
+
+/** Each number's ink: cool to hot, 0 to 12. */
+const STREAK_INKS = ['#5b6b7a', '#3a7ca5', '#2a9d8f', '#3f9b4f', '#7a9a2f', '#b08d10', '#d08a14', '#e07a1f', '#e0652a', '#d94f33', '#c73a45', '#b02a5b', '#8e2a7a'];
+
+const STREAK_BACK = svgUrl(`<svg xmlns="http://www.w3.org/2000/svg" width="250" height="350" viewBox="0 0 250 350">
+<rect width="250" height="350" fill="#2b1116"/>
+<rect x="12" y="12" width="226" height="326" rx="14" fill="none" stroke="#ffd166" stroke-width="4"/>
+<g transform="translate(125 180)">
+<path d="M-6 -120 C 40 -70 70 -30 50 30 C 40 70 10 100 -20 110 C 10 70 0 40 -25 20 C -20 60 -50 80 -60 60 C -80 20 -60 -30 -30 -60 C -20 -30 -5 -20 0 -40 C 10 -70 0 -100 -6 -120 Z" fill="#e0652a"/>
+<path d="M0 -60 C 25 -30 35 0 22 35 C 15 55 0 70 -12 75 C 0 50 -5 30 -18 20 C -15 45 -30 50 -35 38 C -42 10 -25 -20 -10 -35 C -5 -15 5 -20 6 -32 C 8 -45 4 -52 0 -60 Z" fill="#ffd166"/>
+</g>
+<text x="125" y="318" text-anchor="middle" font-family="Arial, sans-serif" font-weight="900" font-size="22" letter-spacing="6" fill="#ffd166">STREAK</text>
+</svg>`);
+
+/** An action card's ground: a colour, with its own pattern. */
+const streakAction = (fill: string, mark: string) => svgUrl(`<svg xmlns="http://www.w3.org/2000/svg" width="250" height="350" viewBox="0 0 250 350">
+<rect width="250" height="350" fill="${fill}"/>
+<g fill="none" stroke="#ffffff" stroke-opacity="0.22" stroke-width="10">${mark}</g>
+</svg>`);
+const STREAK_LOCK = streakAction('#2f5fb8', '<rect x="70" y="150" width="110" height="90" rx="10"/><path d="M90 150 V115 a35 35 0 0 1 70 0 V150"/>');
+const STREAK_RUSH = streakAction('#d1561c', '<path d="M40 110 L120 175 L40 240"/><path d="M110 110 L190 175 L110 240"/>');
+const STREAK_SHIELD = streakAction('#24875a', '<path d="M125 90 L195 115 V175 C195 225 160 255 125 270 C90 255 55 225 55 175 V115 Z"/>');
+
+/** Hot Streak's deck: 0-12 (as many of each as it says; one 0), +2 to +10 and ×2, and three each of Lock, Rush and Shield: 94. */
+function streakDeck(): DeckDoc {
+  const extras: ExtraDoc[] = [];
+  const counts: Record<string, number> = {};
+  const faces: Record<string, FaceDoc> = {};
+  const add = (rank: string, value: number, count: number, f: FaceDoc) => {
+    extras.push({ rank, suit: '', color: 'none', value });
+    if (count !== 1) counts[faceKey('', rank)] = count;
+    faces[faceKey('', rank)] = f;
+  };
+  const lettering = { font: 'sans', weight: 'heavy' } as const;
+  for (let n = 0; n <= 12; n++) {
+    add(String(n), n, Math.max(1, n), { ...newFace('words'), title: '{rank}', fit: 'art', ...lettering, size: n >= 10 ? 0.62 : 0.8, ink: STREAK_INKS[n] });
+  }
+  for (const n of [2, 4, 6, 8, 10]) add(`+${n}`, n, 1, { ...newFace('words'), title: `+${n}`, fit: 'art', ...lettering, size: 0.55, ink: '#b8860b' });
+  add('x2', 0, 1, { ...newFace('words'), title: '×2', index: '×2', fit: 'art', ...lettering, size: 0.6, ink: '#b8860b' });
+  const action = (rank: string, image: string, index: string) =>
+    add(rank, 0, 3, { ...newFace('picture'), image, fit: 'cover', title: rank.toUpperCase(), index, ink: '#ffffff', ...lettering, size: 0.32 });
+  action('Lock', STREAK_LOCK, 'L');
+  action('Rush', STREAK_RUSH, 'R');
+  action('Shield', STREAK_SHIELD, 'S');
+  return {
+    ...newDeck(), id: 'streak', startsIn: 'stock', theme: 'casino', back: '#2b1116', backImage: STREAK_BACK, faceStyle: 'standard', paper: '#fffaf0',
+    ranks: [], suits: [], extras, counts, faces,
+  };
+}
+
+/** Hot Streak, you against two computers: press your luck on a deck of numbers. */
+export function hotStreak(): ProjectDoc {
+  const now = Date.now();
+  const line = (id: string, owner: string, y: number) => zone({ id, kind: 'pile', x: 58, y, facing: 'up', drag: 'none', fan: 'right', step: 44, maxSpread: 370, owner, outline: false });
+  const aimButton = (name: string, text: string, x: number, seat: string) => ({
+    id: newId('b'), name, text, x, y: 528, width: 92, height: 30, color: '#ffd166', script: `function onPress() {\n  return aim(${seat});\n}\n`,
+  });
+  const scene: SceneDoc = {
+    id: newId('s'),
+    name: 'Table',
+    board: { width: 480, height: 720, background: '#123b4a' },
+    zones: [
+      line('westLine', 'west', 150),
+      line('eastLine', 'east', 290),
+      zone({ id: 'stock', kind: 'pile', x: 150, y: 452, facing: 'down', drag: 'none', label: 'Deck' }),
+      zone({ id: 'discard', kind: 'pile', x: 250, y: 452, facing: 'up', drag: 'none', label: 'Discard' }),
+      line('mine', 'you', 620),
+    ],
+    labels: [
+      mark({ name: 'westScore', x: 240, y: 88, text: 'West', size: 13, color: '#d8e6ea' }),
+      mark({ name: 'eastScore', x: 240, y: 228, text: 'East', size: 13, color: '#d8e6ea' }),
+      mark({ name: 'myScore', x: 240, y: 558, text: 'You', size: 13, color: '#d8e6ea' }),
+      mark({ x: 240, y: 360, text: 'HOT STREAK', size: 13, color: '#2f6b80', spacing: 0.3 }),
+    ],
+    hudLayout: 'around' as const,
+    wonPage: '',
+    firstSeat: 'you',
+    phases: [],
+    viewer: 'you',
+    links: [],
+    mirror: { option: '', value: '' },
+    hud: [
+      widget({ name: 'roundNow', kind: 'stat', style: 'stat', accent: '#ffd166', dock: 'top-left', text: 'Round', value: '{state.round}' }),
+      widget({ name: 'toWin', kind: 'stat', style: 'stat', accent: '#9fe3dc', dock: 'top-left', text: 'To win', value: '200' }),
+      widget({ name: 'turnNow', kind: 'text', style: 'note', dock: 'top-right', text: '{whoseTurn()?.title ?? \'\'}' }),
+    ],
+    buttons: [
+      { id: newId('b'), name: 'flipButton', text: 'Flip', x: 360, y: 432, width: 92, height: 34, color: '#ffd166',
+        script: '// Flip a card onto your line.\nfunction onPress() {\n  return flipForYou();\n}\n' },
+      { id: newId('b'), name: 'stayButton', text: 'Stay', x: 360, y: 474, width: 92, height: 34, color: '#cfead0',
+        script: '// Stop, and bank what your line is worth.\nfunction onPress() {\n  stayForYou();\n}\n' },
+      aimButton('aimYou', 'You', 140, 'you'), aimButton('aimWest', 'West', 240, 'west'), aimButton('aimEast', 'East', 340, 'east'),
+    ],
+    seats: [
+      { id: 'you', title: 'You', kind: 'human', color: '#ffd166', script: "function onTurn() {\n  if (active(you)) say('Your turn: Flip a card, or Stay and bank your line.');\n}\n" },
+      { id: 'west', title: 'West', kind: 'ai', color: '#9fe3dc', script: STREAK_COMPUTER_SCRIPT },
+      { id: 'east', title: 'East', kind: 'ai', color: '#f4a7b9', script: STREAK_COMPUTER_SCRIPT },
+    ],
+    decks: [streakDeck()],
+    tutorials: [{
+      id: newId('tu'), name: 'howToPlay', title: 'How to play Hot Streak', seed: 5, arrange: [],
+      steps: [
+        step({ title: 'Hot Streak', text: 'Flip cards onto your line, one a turn, and bank what it is worth before your luck runs out. First to 200 wins.' }),
+        step({ title: 'Flip or Stay', text: 'Flip adds a card to your line. Stay banks it: its numbers, and any bonuses.', spots: [lit.button('flipButton'), lit.button('stayButton')], shape: 'rect' }),
+        step({ title: 'Bust', text: 'Flip a number your line has already, and you bust: nothing this round. The more numbers you have, the likelier it gets.', spots: [lit.zone('mine')] }),
+        step({ title: 'A hot streak', text: 'Seven different numbers ends the round at once - and is worth 15 more.' }),
+        step({ title: 'Lock, Rush, Shield', text: 'A Lock stops a player where they are. A Rush makes them flip three. A Shield saves you from one bust. Over to you!' }),
+      ],
+    }],
+    script: STREAK_SCRIPT,
+  };
+  const stats = [
+    stat('busts', 'Busts', 'record:bust', 'count'),
+    stat('streaks', 'Hot streaks', 'record:streak', 'count'),
+    stat('rounds', 'Rounds', 'record:round', 'count'),
+  ];
+  return { format: PROJECT_FORMAT, id: newId('p'), name: 'Hot Streak', created: now, updated: now, start: scene.id, scenes: [scene], pages: [], startPage: '', flow: {}, build: newBuild('Hot Streak'), theme: feltTheme(), options: [], particles: [], stats };
+}
+// #endregion
+
 export const EXAMPLES: { id: string; name: string; blurb: string; make: () => ProjectDoc }[] = [
   { id: 'klondike', name: 'Klondike', blurb: 'Classic solitaire: 13 zones, their rules, and a 60-line script.', make: klondike },
   {
@@ -1471,5 +1855,9 @@ export const EXAMPLES: { id: string; name: string; blurb: string; make: () => Pr
   {
     id: 'prism', name: 'Prism',
     blurb: 'A deck all its own - four colours, Skip, Turn, +2, wilds - against two computers. Call Last card! or draw two.', make: prism,
+  },
+  {
+    id: 'hot-streak', name: 'Hot Streak',
+    blurb: 'Press your luck on a deck of numbers - as many 12s as twelve - against two computers that count the deck. Flip or stay; a repeat busts.', make: hotStreak,
   },
 ];
