@@ -1,0 +1,55 @@
+import { describe, expect, it } from 'vitest';
+import { CLIP_PRESETS, animationProblems, clipFromPreset, freeClipName, popsAtEnd, readAnimations } from './animations';
+import { newProject, readProject } from './project';
+
+const size = { diameter: 40, thickness: 3.4 };
+let n = 0;
+const id = () => `an${++n}`;
+
+describe('animations', () => {
+  it('every preset is a clip with no problems, ending at rest', () => {
+    const clips = CLIP_PRESETS.map((p) => clipFromPreset(p, id(), size));
+    expect(animationProblems(clips)).toEqual([]);
+    for (const c of clips) for (const t of c.tracks) expect(popsAtEnd(t), `${c.name} ${t.part} ${t.channel}`).toBe(false);
+  });
+
+  it('a whole turn counts as rest; anything else pops', () => {
+    expect(popsAtEnd({ part: 0, channel: 'tilt', keys: [{ at: 0, value: 0, ease: 'Linear' }, { at: 10, value: 720, ease: 'Linear' }] })).toBe(false);
+    expect(popsAtEnd({ part: 0, channel: 'z', keys: [{ at: 10, value: 2, ease: 'Linear' }] })).toBe(true);
+    expect(popsAtEnd({ part: 0, channel: 'scale', keys: [{ at: 10, value: 1, ease: 'Linear' }] })).toBe(false);
+  });
+
+  it('reads what was saved: keys in order and inside the clip, unknown channels dropped', () => {
+    const [c] = readAnimations([{ id: 'a', name: 'hop', subject: 'cards', duration: 300, parts: 2, tracks: [
+      { part: 1, channel: 'z', keys: [{ at: 900, value: 1 }, { at: 100, value: 4, ease: 'Linear' }] },
+      { part: 0, channel: 'wobble', keys: [] },
+    ] }], id);
+    expect(c.subject).toBe('cards');
+    expect(c.tracks).toHaveLength(1);
+    expect(c.tracks[0].keys.map((k) => k.at)).toEqual([100, 300]);
+    expect(c.tracks[0].keys[1].ease).toBe('Sine.easeInOut');
+  });
+
+  it('names must be usable by scripts, and unique', () => {
+    const a = clipFromPreset(CLIP_PRESETS[0], id(), size);
+    const b = { ...clipFromPreset(CLIP_PRESETS[1], id(), size), name: a.name };
+    const c = { ...clipFromPreset(CLIP_PRESETS[2], id(), size), name: 'two words' };
+    const problems = animationProblems([a, b, c]);
+    expect(problems.some((p) => p.includes('Two animations'))).toBe(true);
+    expect(problems.some((p) => p.includes('"two words"'))).toBe(true);
+    expect(freeClipName([a, b], 'flip')).toBe('flip2');
+  });
+
+  it('a track on a part the clip does not have is a problem', () => {
+    const c = { ...clipFromPreset(CLIP_PRESETS.find((p) => p.id === 'cascade')!, id(), size), parts: 2 };
+    expect(animationProblems([c]).join()).toContain('part 3');
+  });
+
+  it('a project keeps its animations through save and load', () => {
+    const p = newProject('t');
+    expect(p.animations).toEqual([]);
+    p.animations.push(clipFromPreset(CLIP_PRESETS[0], 'an-x', size));
+    const back = readProject(JSON.parse(JSON.stringify(p)));
+    expect(back.animations).toEqual(p.animations);
+  });
+});

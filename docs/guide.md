@@ -526,6 +526,33 @@ more, and a third tap calls that off. Throwing a card again to where it is
 already flying, or re-fanning a hand to the places its cards are already
 going, carries on rather than starting over.
 
+### Clips: canned animations as data
+
+A **clip** is a canned animation written as keys instead of code: how long
+it runs, how many things it moves (its *parts*), and for each part and
+channel a track of keys - `{ at, value, ease }`, the ease being how the value
+gets there from the key before (`'Step'` jumps). The channels are the
+offset's: `x`, `y`, `z`, `angle`, `tilt`, `turn` (all three in degrees),
+`scale`, `bow`, `shine`.
+
+```ts
+const twirl: Clip = { name: 'twirl', duration: 1500, parts: 1, tracks: [
+  { part: 0, channel: 'angle', keys: [{ at: 0, value: 0 }, { at: 1500, value: 720, ease: 'Cubic.easeOut' }] },
+] };
+await playClip(board, [stack.top!], twirl, { mirror: true });
+```
+
+`playClip(board, targets, clip)` plays it through the animator on the
+`clip` channel - `targets[i]` is part i, wearing what the clip adds as an
+offset, so a clip never leaves anything anywhere new (a track that does not
+end at rest pops back at the end; `clipPops` finds them). `mirror` runs it
+the other way across, `speed` faster or slower. `idle(board, { clips,
+targets })` is something to do while waiting - clips picked at random and
+played with pauses between until `stop()`: a computer player spinning a chip
+while the human thinks. `sampleTrack`, `sampleClip` and `clipOffset` pose a
+clip at any time, for an editor's scrubbing. The studio's Animation Editor
+makes them.
+
 ## Frames, light, trails and overlays
 
 Four things a real game needed that the demos never had - web-nert, the

@@ -8,6 +8,7 @@ import {
 } from '../../project/project';
 import { link as flowLink, unlink as flowUnlink } from '../../project/flow';
 import type { ChipsDoc } from '../../project/chips';
+import type { ClipDoc } from '../../project/animations';
 import { PARTICLE_PRESETS, type ParticleDoc, particleFrom } from '../../project/particles';
 import { type StatDoc, newStat } from '../../project/stats';
 import { DEFAULT_STYLE, type StyleKind, THEME_PRESETS, type UiStyle, type UiTheme, copyStyle, feltTheme, styleUsers } from '../../project/ui-theme';
@@ -30,7 +31,7 @@ export type Tab = 'details' | 'world' | 'reference' | 'build';
  * The centre's document tabs: the viewport, the scene's script, or an
  * object's script by its key (`zone:discard`).
  */
-export type Doc = 'viewport' | 'script' | 'flow' | 'devices' | 'ui' | 'particles' | 'stats' | 'tutorials' | 'decks' | 'chips' | `${ObjectKind}:${string}`;
+export type Doc = 'viewport' | 'script' | 'flow' | 'devices' | 'ui' | 'particles' | 'stats' | 'tutorials' | 'decks' | 'chips' | 'animations' | `${ObjectKind}:${string}`;
 export type Selection = { kind: 'zone' | 'label' | 'button' | 'seat' | 'deck' | 'widget' | 'page'; id: string };
 export type LogLevel = 'info' | 'error' | 'system';
 export interface ConsoleLine { id: number; level: LogLevel; text: string }
@@ -126,7 +127,7 @@ export const EditorStore = signalStore(
       /** The document showing: the chosen one, or the viewport if its object has gone (undo, a scene switch). */
       activeDoc: computed<Doc>(() => {
         const doc = store.doc();
-        if (doc === 'viewport' || doc === 'script' || doc === 'flow' || doc === 'devices' || doc === 'ui' || doc === 'particles' || doc === 'stats' || doc === 'tutorials' || doc === 'decks' || doc === 'chips') return doc;
+        if (doc === 'viewport' || doc === 'script' || doc === 'flow' || doc === 'devices' || doc === 'ui' || doc === 'particles' || doc === 'stats' || doc === 'tutorials' || doc === 'decks' || doc === 'chips' || doc === 'animations') return doc;
         const s = scene();
         return s && projectObjects(store.project()!, s).some((o) => objectKey(o) === doc) ? doc : 'viewport';
       }),
@@ -531,6 +532,13 @@ export const EditorStore = signalStore(
        */
       editChips(change: (chips: ChipsDoc) => void, commitNow = true): void {
         edit((project) => change(project.chips), { commit: commitNow });
+      },
+      /**
+       * Changes the project's animations: its clips, their tracks and keys.
+       * `commitNow` false for a key being dragged: one undo step when it is let go.
+       */
+      editAnimations(change: (clips: ClipDoc[]) => void, commitNow = true): void {
+        edit((project) => change(project.animations), { commit: commitNow });
       },
       /** Opens the Deck Editor on a deck of the scene's. */
       openDeckEditor(id: string | null = null): void {

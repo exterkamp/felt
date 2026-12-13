@@ -75,6 +75,8 @@ export {
 } from './play/flight.js';
 export { Animator, animatorOf, zeroOffset } from './scene/animator.js';
 export type { Canned, Offset, Policy } from './scene/animator.js';
+export { CLIP_CHANNEL, CLIP_CHANNELS, CLIP_REST, DEFAULT_KEY_EASE, clipOffset, clipPops, idle, playClip, sampleClip, sampleTrack } from './scene/clip.js';
+export type { Clip, ClipChannel, ClipKey, ClipTrack, IdleOptions, Idler, PlayClipOptions } from './scene/clip.js';
 export type { DealOptions, Movable, ThrowOptions, ThrowTarget, TweenHost } from './play/flight.js';
 export { layHand, layPlaces, orderStack } from './play/order.js';
 export type { LayHandOptions } from './play/order.js';

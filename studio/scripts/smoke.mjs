@@ -915,6 +915,43 @@ for (let k = 0; k < 2; k++) await evaluate(`__editor.store.undo()`);
 check(await until(`__editor.store.project().chips.denominations.length === 7 && __editor.store.project().chips.view === 50`, 3000), 'undo takes both back');
 await evaluate(`__editor.store.setDoc('viewport')`);
 
+// The Animation Editor: canned clips keyed on a timeline, posed on the project's own chips and played as a game plays them.
+await evaluate(`__editor.store.setDoc('animations')`);
+check(await until(`!!window.__animEditor?.board && !!document.querySelector('app-animation-editor .stage canvas')`, 8000),
+  'the Animations tab shows a stage of the project\'s chips');
+const ae = '__animEditor.editor';
+const preset = (v) => evaluate(`(() => { const s = document.querySelector('#ae-preset'); s.value = '${v}'; s.dispatchEvent(new Event('change', { bubbles: true })); })()`);
+for (const p of ['flip', 'edgeSpin', 'cascade']) await preset(p);
+check(await until(`__editor.store.project().animations.map((c) => c.name).join() === 'flip,edgeSpin,cascade'
+  && document.querySelectorAll('app-animation-editor .library .row').length === 3`, 3000), 'presets become clips of the project, listed by what they are for');
+check(await until(`document.querySelectorAll('app-animation-editor .line.track').length === 8 && document.querySelectorAll('app-animation-editor .line.part').length === 4`, 3000),
+  'the cascade on the timeline: four parts, a lift and a tilt track each');
+await evaluate(`${ae}.seek(200)`);
+check(await until(`(() => { const t = __animEditor.targets; return t[0].shown.z - t[0].z > 5 && t[1].shown.z - t[1].z > 0 && t[3].shown.z === t[3].z && t[5].shown.z === t[5].z; })()`, 2000),
+  'scrubbed, the clip\'s chips are posed off their places, and the chips it does not move are not');
+await clickText('flip', 'app-animation-editor .library .row');
+await until(`${ae}.clip().name === 'flip'`, 2000);
+await evaluate(`${ae}.pickTrack(${ae}.clip().tracks.findIndex((t) => t.channel === 'z'))`);
+await evaluate(`${ae}.seek(450)`);
+await until(`[...document.querySelectorAll('app-animation-editor .inspector button')].some((b) => b.textContent.includes('Key at 450'))`, 2000);
+await clickText('Key at', 'app-animation-editor .inspector button');
+check(await until(`${ae}.clip().tracks.find((t) => t.channel === 'z').keys.some((k) => k.at === 450) && !!document.querySelector('app-animation-editor .key.on')`, 2000),
+  'Key at the playhead puts a key on the picked track, picked');
+await until(`!!document.querySelector('#ae-kval')`, 2000);
+await evaluate(`(() => { const i = document.querySelector('#ae-kval'); i.value = '0'; i.dispatchEvent(new Event('input', { bubbles: true })); i.dispatchEvent(new Event('change', { bubbles: true })); })()`);
+check(await until(`${ae}.clip().tracks.find((t) => t.channel === 'z').keys.find((k) => k.at === 450).value === 0`, 2000), 'and the key\'s value is set from the inspector');
+await evaluate(`${ae}.seek(0)`);
+await clickText('Play in Game', 'app-animation-editor button');
+check(await until(`__animEditor.targets[0].shown.tilt !== 0`, 3000), 'Play in Game runs it through the animator');
+check(await until(`__animEditor.targets[0].shown.tilt === 0 && __animEditor.targets[0].shown.z === __animEditor.targets[0].z`, 5000), 'and leaves the chip exactly where it was');
+await clickText('Idle', 'app-animation-editor button');
+check(await until(`${ae}.idling() && __animEditor.targets.some((t) => t.shown.z !== t.z)`, 8000), 'Idle plays the chips\' clips at random, as a waiting player would');
+await shot('11h-animation-editor');
+await clickText('Stop Idle', 'app-animation-editor button');
+for (let k = 0; k < 5; k++) await evaluate(`__editor.store.undo()`);
+check(await until(`__editor.store.project().animations.length === 0`, 3000), 'undo takes the clips back');
+await evaluate(`__editor.store.setDoc('viewport')`);
+
 // Object scripts: the computer's brain is its seat's own script.
 await evaluate(`__editor.store.select({ kind: 'seat', id: 'west' })`);
 check(await until(`[...document.querySelectorAll('app-object-script .hook-name.on')].map((h) => h.textContent.trim()).join(' ') === 'onTurn aiTurn'`, 3000),

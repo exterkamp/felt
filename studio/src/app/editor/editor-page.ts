@@ -17,6 +17,7 @@ import { ParticlesPanel } from './particles-panel';
 import { StatsPanel } from './stats-panel';
 import { TutorialPanel } from './tutorial-panel';
 import { ChipEditor } from './chip-editor';
+import { AnimationEditor } from './animation-editor';
 import { DeckEditor } from './deck-editor';
 import { FlowPanel } from './flow-panel';
 import { OutlinerPanel } from './outliner-panel';
@@ -55,7 +56,7 @@ function readLayout(): Layout {
   selector: 'app-editor-page',
   imports: [
     MatMenu, MatMenuItem, MatMenuTrigger, MatTooltip, MatDivider, RouterLink, SceneViewport, OutlinerPanel, DetailsPanel,
-    WorldPanel, ReferencePanel, ScriptPanel, OutputLog, FlowPanel, BuildPanel, DevicesPanel, UiDesignPanel, ParticlesPanel, StatsPanel, TutorialPanel, DeckEditor, ChipEditor,
+    WorldPanel, ReferencePanel, ScriptPanel, OutputLog, FlowPanel, BuildPanel, DevicesPanel, UiDesignPanel, ParticlesPanel, StatsPanel, TutorialPanel, DeckEditor, ChipEditor, AnimationEditor,
   ],
   providers: [EditorStore, ReachService],
   templateUrl: './editor-page.html',

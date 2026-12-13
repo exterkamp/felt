@@ -491,6 +491,33 @@ fell, no longer a stack; Sticky: they gather into a stack again where they
 came down.
 Changing the set rebuilds the table; everything else is felt on the next move.
 
+## Animations
+
+The **Animations** tab (Window › Animation Editor) is the project's canned
+animations: clips of keys, played on things without changing the game - the
+players across the table flipping a chip, spinning one on its edge, riffling
+the top of their stack while the human thinks; a card peeked at or tapped.
+`project.animations` holds them (`src/project/animations.ts`), each an engine
+`Clip` plus an id and a subject - what it is made for, `chips` (parts are the
+chips of a stack, top first) or `cards` (a row, left to right).
+
+- **Left**: the clips, by subject. *New from a preset* makes one sized to the
+  project's chips: Flip, Twirl, Edge Spin, Cascade, Slide, Tap, Twist for
+  chips; Peek, Tap, Wave for cards. Every preset is only keys.
+- **Middle**: the subject drawn by the engine (a stack of the project's own
+  chips at its view angle, or a row of cards) posed at the playhead; the
+  transport (play, loop, speed, mirror); and the timeline - a row for every
+  part's every moving channel, its keys as diamonds over the curve they
+  make. Drag the ruler to scrub, drag a key to retime it (between its
+  neighbours; shift for no snap), double-click a row to key it at the value
+  it has there. Space plays, Home rewinds, Delete removes the picked key.
+- **Right**: the clip (name, subject, length, parts), Add Track, the picked
+  track (*Key at* the playhead), and the picked key (time, value, the ease it
+  is reached by). A track that does not end at rest is flagged: it would pop.
+- **Play in Game** plays it the way a game does (`playClip`, through the
+  animator); **Idle** plays every clip of the subject at random, with pauses
+  (`idle`), as a waiting player would.
+
 ## Tutorials
 
 A scene's **Tutorials** tab holds walkthroughs that teach the rules one step

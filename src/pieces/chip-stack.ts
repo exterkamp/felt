@@ -108,7 +108,8 @@ export class Chip extends Piece {
     // A shadow on the felt: from a chip on the felt, or in the air over it -
     // not from one lying on another chip, which the chip under it hides.
     const onFelt = p.z < 0.5;
-    const inAir = this.loose || animatorOf(this.table).busy(this, 'move');
+    // In the air: loose, flying, or lifted off its place by a canned animation (a clip's offset).
+    const inAir = this.loose || animatorOf(this.table).busy(this, 'move') || p.z - this.z > 0.5;
     const lyingOnChips = this.lying ? this.lying.z > 0.5 : !!this.stack && this.stack.chips.indexOf(this) > 0;
     out[o + 23] = this.covered || (!onFelt && !inAir) || (lyingOnChips && !inAir) ? 0 : this.shadowStrength;
     out[o + 24] = 0;
