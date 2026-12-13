@@ -514,6 +514,12 @@ chips of a stack, top first) or `cards` (a row, left to right).
 - **Right**: the clip (name, subject, length, parts), Add Track, the picked
   track (*Key at* the playhead), and the picked key (time, value, the ease it
   is reached by). A track that does not end at rest is flagged: it would pop.
+- **Chips are solid.** A clip for chips is checked as it is edited: every part
+  posed as it plays on a stack, every 10 ms, as the cylinder it is drawn as,
+  against the other parts and the stack under them (`chipClipClashes`). Where
+  one goes through another the timeline is red, the clip is marked in the
+  list, the stage says *Clipping: parts 1 and 2* at the playhead - and the
+  game cannot be exported until it is fixed (`project/clashes.ts`).
 - **Play in Game** plays it the way a game does (`playClip`, through the
   animator); **Idle** plays every clip of the subject at random, with pauses
   (`idle`), as a waiting player would.

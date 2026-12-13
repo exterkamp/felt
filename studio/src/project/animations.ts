@@ -62,6 +62,7 @@ export const MAX_CLIP_MS = 20000;
 export const MAX_PARTS = 12;
 
 type Keys = [number, number, string?][];
+const RAD = Math.PI / 180;
 const track = (part: number, channel: ClipChannel, keys: Keys): ClipTrackDoc =>
   ({ part, channel, keys: keys.map(([at, value, ease]) => ({ at, value, ease: ease ?? 'Sine.easeInOut' })) });
 
@@ -94,27 +95,44 @@ export const CLIP_PRESETS: readonly Preset[] = [
   {
     id: 'edgeSpin', name: 'Edge Spin', subject: 'chips', hint: 'Stood on its edge on the stack and spun like a coin, then let fall flat',
     make: ({ diameter: d, thickness: t }) => {
-      const up = d / 2 - t / 2;
+      // Tipped about its middle, a chip's edge swings down: lifted just as much as it tips, it never sinks into the stack.
+      const clear = (deg: number) => (d / 2) * Math.sin(deg * RAD) + (t / 2) * Math.cos(deg * RAD) - t / 2 + 0.5;
+      const up = clear(90);
+      const rise = [0, 8, 22, 40, 58, 74, 85, 90];
+      const fall = [88, 80, 66, 48, 28, 10, 0];
+      const z: Keys = [...rise.map((deg, k): Keys[number] => [k * 45, clear(deg), 'Linear']), [1750, up]];
+      const tilt: Keys = [...rise.map((deg, k): Keys[number] => [k * 45, deg, 'Linear']), [1450, 90], [1600, 76], [1750, 88]];
+      fall.forEach((deg, k) => { z.push([1800 + k * 42, clear(deg), 'Linear']); tilt.push([1800 + k * 42, deg, 'Linear']); });
+      z.push([2150, t * 0.8, 'Quad.easeOut'], [2250, 0, 'Quad.easeIn']);
       return {
         name: 'edgeSpin', subject: 'chips', duration: 2300, parts: 1, tracks: [
-          track(0, 'z', [[0, 0], [260, up + 3, 'Quad.easeOut'], [380, up], [1750, up], [2050, 0, 'Quad.easeIn'], [2150, t * 0.8, 'Quad.easeOut'], [2250, 0, 'Quad.easeIn']]),
-          track(0, 'tilt', [[0, 0], [300, 90, 'Back.easeOut'], [1450, 90], [1600, 76], [1750, 88], [2050, 0, 'Quad.easeIn']]),
-          track(0, 'angle', [[0, 0], [2050, 1800, 'Quad.easeOut']]),
+          track(0, 'z', z), track(0, 'tilt', tilt), track(0, 'angle', [[0, 0], [2050, 1800, 'Quad.easeOut']]),
         ],
       };
     },
   },
   {
-    id: 'cascade', name: 'Cascade', subject: 'chips', hint: 'The top four chips hopped one after another, top first, like a riffle',
-    make: ({ diameter: d }) => ({
-      name: 'cascade', subject: 'chips', duration: 700, parts: 4, tracks: [0, 1, 2, 3].flatMap((i) => {
-        const s = i * 90;
-        return [
-          track(i, 'z', [[s, 0], [s + 150, d * 0.5, 'Quad.easeOut'], [s + 330, 0, 'Quad.easeIn']]),
-          track(i, 'tilt', [[s, 0], [s + 150, i % 2 ? -12 : 12], [s + 330, 0]]),
-        ];
-      }),
-    }),
+    id: 'cascade', name: 'Cascade', subject: 'chips', hint: 'A ripple up the top four chips, the bottom one first - each lifting the chips on it, like a riffle',
+    make: ({ diameter: d }) => {
+      // A hop at each chip, the bottom first; a chip rides every hop under it too, so it is never below the chip under it.
+      const hop = (k: number, ms: number) => {
+        const s = (3 - k) * 80, u = (ms - s) / 140, v = (ms - s - 140) / 160;
+        if (ms <= s || ms >= s + 300) return 0;
+        return d * 0.16 * (u <= 1 ? 1 - (1 - u) ** 2 : 1 - v * v);
+      };
+      return {
+        name: 'cascade', subject: 'chips', duration: 600, parts: 4, tracks: [0, 1, 2, 3].flatMap((i) => {
+          const z: Keys = [];
+          for (let ms = 0; ms <= 600; ms += 20) {
+            let sum = 0;
+            for (let k = i; k < 4; k++) sum += hop(k, ms);
+            z.push([ms, sum, 'Linear']);
+          }
+          const s = (3 - i) * 80;
+          return [track(i, 'z', z), track(i, 'angle', [[s, 0], [s + 140, i % 2 ? -10 : 10], [s + 300, 0]])];
+        }),
+      };
+    },
   },
   {
     id: 'slide', name: 'Slide', subject: 'chips', hint: 'The top three chips slid out to either side and pushed back in',

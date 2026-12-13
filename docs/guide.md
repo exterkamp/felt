@@ -553,6 +553,14 @@ while the human thinks. `sampleTrack`, `sampleClip` and `clipOffset` pose a
 clip at any time, for an editor's scrubbing. The studio's Animation Editor
 makes them.
 
+Chips are solids, and a clip for them must play as solids would.
+`chipClipClashes(clip, { diameter, thickness })` poses every part as it
+plays on a stack (part 0 the top chip, each next part a chip lower, on chips
+that do not move) every 10 ms and answers where one goes through another, or
+down into the stack - three chips juggled and caught top first come down
+through the one caught before them. The studio refuses to export a clip with
+any.
+
 ## Frames, light, trails and overlays
 
 Four things a real game needed that the demos never had - web-nert, the

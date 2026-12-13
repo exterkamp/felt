@@ -925,10 +925,10 @@ for (const p of ['flip', 'edgeSpin', 'cascade']) await preset(p);
 check(await until(`__editor.store.project().animations.map((c) => c.name).join() === 'flip,edgeSpin,cascade'
   && document.querySelectorAll('app-animation-editor .library .row').length === 3`, 3000), 'presets become clips of the project, listed by what they are for');
 check(await until(`document.querySelectorAll('app-animation-editor .line.track').length === 8 && document.querySelectorAll('app-animation-editor .line.part').length === 4`, 3000),
-  'the cascade on the timeline: four parts, a lift and a tilt track each');
+  'the cascade on the timeline: four parts, a lift and a spin track each');
 await evaluate(`${ae}.seek(200)`);
-check(await until(`(() => { const t = __animEditor.targets; return t[0].shown.z - t[0].z > 5 && t[1].shown.z - t[1].z > 0 && t[3].shown.z === t[3].z && t[5].shown.z === t[5].z; })()`, 2000),
-  'scrubbed, the clip\'s chips are posed off their places, and the chips it does not move are not');
+check(await until(`(() => { const t = __animEditor.targets; return [0, 1, 2].every((i) => t[i].shown.z - t[i].z >= t[i + 1].shown.z - t[i + 1].z) && t[3].shown.z - t[3].z > 0 && t[0].shown.z - t[0].z > 5 && t[5].shown.z === t[5].z; })()`, 2000),
+  'scrubbed, the cascade lifts its four chips - each at least as high as the one under it - and the chips it does not move stay');
 await clickText('flip', 'app-animation-editor .library .row');
 await until(`${ae}.clip().name === 'flip'`, 2000);
 await evaluate(`${ae}.pickTrack(${ae}.clip().tracks.findIndex((t) => t.channel === 'z'))`);
@@ -950,6 +950,16 @@ await shot('11h-animation-editor');
 await clickText('Stop Idle', 'app-animation-editor button');
 for (let k = 0; k < 5; k++) await evaluate(`__editor.store.undo()`);
 check(await until(`__editor.store.project().animations.length === 0`, 3000), 'undo takes the clips back');
+// Chips are solid: a clip with one chip through another is flagged where it happens, and stops the export.
+await evaluate(`__editor.store.editAnimations((cs) => cs.push({ id: 'an-through', name: 'through', subject: 'chips', duration: 600, parts: 2,
+  tracks: [{ part: 1, channel: 'z', keys: [{ at: 0, value: 0, ease: 'Linear' }, { at: 300, value: 20, ease: 'Linear' }, { at: 600, value: 0, ease: 'Linear' }] }] }))`);
+check(await until(`${ae}.clip()?.name === 'through' || (${ae}.choose('an-through'), false)`, 3000)
+  && await until(`${ae}.clashes().length > 0 && !!document.querySelector('app-animation-editor .library .bad') && !!document.querySelector('app-animation-editor .ruler .clash')`, 3000),
+  'a chip lifted through the one on it is flagged: in the list, and in red on the timeline');
+await evaluate(`${ae}.seek(${ae}.clashes()[0].from)`);
+check(await until(`/parts 1 and 2/.test(document.querySelector('app-animation-editor .clash-now')?.textContent ?? '')`, 2000), 'and on the stage, at the playhead');
+await evaluate(`__editor.store.undo()`);
+check(await until(`__editor.store.project().animations.length === 0`, 3000), 'undo takes it back');
 await evaluate(`__editor.store.setDoc('viewport')`);
 
 // Object scripts: the computer's brain is its seat's own script.

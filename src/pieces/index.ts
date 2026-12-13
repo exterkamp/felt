@@ -24,6 +24,8 @@ export type { ChipView } from './chip-view.js';
 export { ChipBody, ChipWorld } from './chip-physics.js';
 export type { ChipBodyOptions, ChipWorldOptions } from './chip-physics.js';
 export { ChipMotion } from './chip-motion.js';
+export { chipClipClashes } from './chip-clips.js';
+export type { ChipClash, ChipClipSize } from './chip-clips.js';
 export type { ChipStackOptions } from './chip-stack.js';
 export { Token } from './token.js';
 export type { TokenOptions } from './token.js';

@@ -50,20 +50,28 @@ function helix(): ClipDoc {
   return clip('helix', 'chips', 2800, 8, tracks);
 }
 
-/** Three chips juggled: each tossed left, then right, then home, turning over and over, a third of a beat apart. */
+/**
+ * Three chips juggled, each in a lane of its own so none meets another in the air: tossed left, right and home
+ * again, turning over and over. Thrown top first and caught bottom first, so each comes home onto the one
+ * under it - never down through one already home.
+ */
 function juggle(): ClipDoc {
-  const L = D * 1.6, H = D * 2.2;
+  const L = D * 1.6;
   const tracks = [0, 1, 2].flatMap((i) => {
-    const s = i * 300;
-    const beat = 450;
+    const s = i * 250, e = 1950 - i * 200;
+    const b = (e - s) / 3;
+    const H = 88 * (b / 650) ** 2 + 14;
+    const lane = (1 - i) * D * 1.2;
+    const ease = Math.min(150, b / 2);
     return [
-      track(i, 'x', [[s, 0], [s + beat, -L, 'Linear'], [s + beat * 2, L, 'Linear'], [s + beat * 3, 0, 'Linear']]),
-      track(i, 'z', [[s, 0], [s + beat / 2, H, 'Quad.easeOut'], [s + beat, 12, 'Quad.easeIn'], [s + beat * 1.5, H, 'Quad.easeOut'],
-        [s + beat * 2, 12, 'Quad.easeIn'], [s + beat * 2.5, H * 0.8, 'Quad.easeOut'], [s + beat * 3, 0, 'Quad.easeIn']]),
-      track(i, 'tilt', [[s, 0], [s + beat * 3, 1080, 'Linear']]),
+      track(i, 'x', [[s, 0], [s + b, -L, 'Linear'], [s + b * 2, L, 'Linear'], [e, 0, 'Linear']]),
+      track(i, 'y', [[s, 0], [s + ease, lane, 'Quad.easeOut'], [e - ease, lane], [e, 0, 'Quad.easeIn']]),
+      track(i, 'z', [[s, 0], [s + b / 2, H, 'Quad.easeOut'], [s + b, 12, 'Quad.easeIn'], [s + b * 1.5, H, 'Quad.easeOut'],
+        [s + b * 2, 12, 'Quad.easeIn'], [s + b * 2.5, H * 0.8, 'Quad.easeOut'], [e, 0, 'Quad.easeIn']]),
+      track(i, 'tilt', [[s, 0], [e, 1080, 'Linear']]),
     ];
   });
-  return clip('juggle', 'chips', 1950, 3, tracks);
+  return clip('juggle', 'chips', 2000, 3, tracks);
 }
 
 /** The top six chips spring apart into a tall column, twisted, and fold back down. */

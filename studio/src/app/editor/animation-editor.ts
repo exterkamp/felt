@@ -8,6 +8,7 @@ import {
   animationProblems, clipFromPreset, freeClipName, newClip, popsAtEnd, sortKeys,
 } from '../../project/animations';
 import { chipProblems, denomination } from '../../project/chips';
+import { clipClashes, describeClash } from '../../project/clashes';
 import { newId } from '../../project/project';
 import { boardIn } from '../shared/felt-board';
 import { EditorStore } from './editor.store';
@@ -65,6 +66,9 @@ const SNAP = 10;
               <button type="button" role="option" class="row" [class.on]="clip()?.id === c.id" [attr.aria-selected]="clip()?.id === c.id" (click)="choose(c.id)">
                 <span class="material-symbols-outlined" aria-hidden="true">{{ s.id === 'chips' ? 'toll' : 'style' }}</span>
                 <span class="name">{{ c.name }}</span>
+                @if (clashCount().get(c.id); as n) {
+                  <span class="material-symbols-outlined bad" [title]="n + ' clash' + (n === 1 ? '' : 'es') + ': chips through each other'">report</span>
+                }
                 <span class="hint">{{ (c.duration / 1000).toFixed(2) }}s · {{ c.parts }}</span>
               </button>
             }
@@ -73,7 +77,12 @@ const SNAP = 10;
       </aside>
 
       <section class="middle" aria-label="The clip">
-        <div class="stage" #stage></div>
+        <div class="stage-wrap">
+          <div class="stage" #stage></div>
+          @if (clashNow(); as now) {
+            <div class="clash-now" role="status"><span class="material-symbols-outlined" aria-hidden="true">report</span>{{ now }}</div>
+          }
+        </div>
         <div class="transport" role="toolbar" aria-label="Transport">
           <button class="ue-icon" type="button" aria-label="To the start" title="To the start (Home)" (click)="seek(0)">
             <span class="material-symbols-outlined" aria-hidden="true">skip_previous</span></button>
@@ -102,15 +111,25 @@ const SNAP = 10;
                 @for (t of ticks(); track t.at) {
                   <span class="tick" [class.major]="t.label" [style.left.%]="(t.at / c.duration) * 100">@if (t.label) { <i>{{ t.label }}</i> }</span>
                 }
+                @for (x of clashes(); track $index) {
+                  <span class="clash" [style.left.%]="(x.from / c.duration) * 100" [style.width.%]="((x.to - x.from) / c.duration) * 100" [title]="describe(x)"></span>
+                }
                 <span class="playhead" [style.left.%]="(time() / c.duration) * 100"></span>
               </div>
             </div>
             <div class="body">
               @for (r of rows(); track r.key) {
                 @if (r.header) {
-                  <div class="line part">
+                  <div class="line part" [class.clashing]="clashParts().has(r.part)">
                     <div class="names">Part {{ r.part + 1 }} <span class="hint">{{ partName(r.part) }}</span></div>
-                    <div class="lane"><span class="playhead" [style.left.%]="(time() / c.duration) * 100"></span></div>
+                    <div class="lane">
+                      @for (x of clashes(); track $index) {
+                        @if (x.a === r.part || x.b === r.part) {
+                          <span class="clash" [style.left.%]="(x.from / c.duration) * 100" [style.width.%]="((x.to - x.from) / c.duration) * 100" [title]="describe(x)"></span>
+                        }
+                      }
+                      <span class="playhead" [style.left.%]="(time() / c.duration) * 100"></span>
+                    </div>
                   </div>
                 } @else {
                   <div class="line track" [class.on]="selTrack() === r.index">
@@ -248,14 +267,22 @@ const SNAP = 10;
       display: flex; align-items: center; gap: 6px; padding: 3px 6px; border: 0; border-radius: 3px; background: transparent; color: inherit;
       font: inherit; text-align: start; cursor: pointer;
       .material-symbols-outlined { font-size: 15px; color: var(--ue-text-3); }
-      .name { flex: 1; font: 12px var(--ue-mono); }
+      .name { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; font: 12px var(--ue-mono); }
+      .hint { white-space: nowrap; }
       &:hover { background: rgb(255 255 255 / 0.06); }
       &.on { background: var(--ue-select, #1f4e8c); }
       &:focus-visible { outline: 1px solid var(--ue-accent); }
     }
     .empty { margin: 4px 10px; }
     .middle { display: grid; grid-template-columns: minmax(0, 1fr); grid-template-rows: minmax(120px, 1fr) auto minmax(150px, 42%); min-height: 0; min-width: 0; }
+    .stage-wrap { position: relative; min-height: 0; display: grid; grid-template: minmax(0, 1fr) / minmax(0, 1fr); }
     .stage { min-height: 0; display: grid; place-items: center; padding: 6px; overflow: hidden; }
+    .clash-now { position: absolute; inset-block-start: 10px; inset-inline-start: 50%; translate: -50% 0; display: flex; align-items: center; gap: 4px;
+      padding: 3px 10px; border-radius: 3px; background: #7a1d16; color: #ffd9d3; font-size: 11px; pointer-events: none;
+      .material-symbols-outlined { font-size: 15px; } }
+    .clash { position: absolute; top: 0; bottom: 0; min-width: 3px; background: rgb(255 82 64 / 0.38); border-inline: 1px solid rgb(255 110 90 / 0.8); pointer-events: auto; }
+    .part.clashing .names { color: #ff9a8a; }
+    .bad { font-size: 15px; color: #ff7a66 !important; }
     .transport { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; padding: 3px 8px; border-block: 1px solid var(--ue-line); background: var(--ue-header); font-size: 11px; }
     .ue-icon { display: grid; place-items: center; width: 26px; height: 24px; padding: 0; border: 1px solid transparent; border-radius: 3px; background: none; color: var(--ue-text-2); cursor: pointer;
       &:hover { background: rgb(255 255 255 / 0.08); } &:disabled { opacity: 0.4; cursor: default; }
@@ -361,10 +388,39 @@ export class AnimationEditor {
     return out;
   });
 
+  /** Where this clip has chips through each other - chips are solid; such a clip stops an export. */
+  readonly clashes = computed(() => {
+    const c = this.clip(), chips = this.store.project()?.chips;
+    return c && chips ? clipClashes(c, chips) : [];
+  });
+  readonly clashParts = computed(() => new Set(this.clashes().flatMap((x) => (x.b === 'stack' ? [x.a] : [x.a, x.b]))));
+  /** How many clashes each clip has, for the list. */
+  readonly clashCount = computed(() => {
+    const chips = this.store.project()?.chips;
+    return new Map(chips ? this.clips().map((c) => [c.id, clipClashes(c, chips).length] as const).filter(([, n]) => n > 0) : []);
+  });
+  /** The clash at the playhead, in words, for the stage. */
+  readonly clashNow = computed(() => {
+    const t = this.time();
+    const hit = this.clashes().filter((x) => t >= x.from - 10 && t <= x.to + 10);
+    return hit.length ? `Clipping: ${hit.map((x) => (x.b === 'stack' ? `part ${x.a + 1} into the stack` : `parts ${x.a + 1} and ${x.b + 1}`)).join(', ')}` : '';
+  });
+
   readonly warnings = computed(() => {
     const c = this.clip();
     if (!c) return [];
     const out = animationProblems(this.clips()).filter((p) => p.includes(`"${c.name}"`));
+    const pairs = new Map<string, { a: number; b: number | 'stack'; n: number; from: number; to: number }>();
+    for (const x of this.clashes()) {
+      const key = `${x.a}:${x.b}`;
+      const at = pairs.get(key);
+      if (at) { at.n++; at.to = x.to; } else pairs.set(key, { ...x, n: 1 });
+    }
+    for (const x of pairs.values()) {
+      const who = x.b === 'stack' ? `Part ${x.a + 1} sinks into the stack under the parts` : `Parts ${x.a + 1} and ${x.b + 1} go through each other`;
+      out.push(`${who} ${x.n === 1 ? 'once' : `${x.n} times`}, ${x.from}-${x.to} ms.`);
+    }
+    if (pairs.size) out.push('Chips are solid: this clip cannot be exported until no chip goes through another. The red on the timeline is where.');
     for (const t of c.tracks) if (popsAtEnd(t)) out.push(`Part ${t.part + 1}'s ${this.channelOf(t.channel).name} does not end at rest: it pops back when the clip ends.`);
     return out;
   });
@@ -758,6 +814,8 @@ export class AnimationEditor {
     this.editClip((c) => { c.tracks[t]?.keys.splice(k, 1); });
     this.selKey.set(null);
   }
+
+  describe(x: Parameters<typeof describeClash>[0]): string { return describeClash(x); }
 
   channelOf(id: ClipChannel) { return CHANNELS.find((c) => c.id === id)!; }
 

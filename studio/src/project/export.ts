@@ -1,5 +1,6 @@
 import { compileSceneSource, describeProblem } from './compile.js';
 import { type ProjectDoc, projectProblems } from './project.js';
+import { clashProblems } from './clashes.js';
 
 // A game, exported: the files that make it stand on its own - on the web
 // (any static host, at any path) and, wrapped, as a desktop app. Pure: this
@@ -26,11 +27,11 @@ export function slugOf(name: string): string {
 }
 
 /**
- * Why a project cannot be exported yet - its scripts' problems, and any
- * reference to nothing - or none.
+ * Why a project cannot be exported yet - its scripts' problems, any
+ * reference to nothing, and any animation with chips through each other - or none.
  */
 export function exportProblems(project: ProjectDoc): string[] {
-  const out = [...projectProblems(project)];
+  const out = [...projectProblems(project), ...clashProblems(project)];
   for (const scene of project.scenes) {
     const made = compileSceneSource(scene, project.pages);
     if (!made.ok) out.push(...made.problems.map((p) => `${scene.name}: ${describeProblem(p)}`));

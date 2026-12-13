@@ -71,3 +71,31 @@ describe('the Chip Tricks example', () => {
     for (const n of named) expect(names.has(n), n).toBe(true);
   });
 });
+
+describe('chips are solid', () => {
+  it('no preset or example clip has chips through each other', async () => {
+    const { clipClashes } = await import('./clashes');
+    const { chipTricks } = await import('./example-chip-tricks');
+    const { newChips } = await import('./chips');
+    const chips = newChips();
+    const size = { diameter: chips.diameter, thickness: chips.diameter * chips.thickness };
+    for (const c of [...CLIP_PRESETS.map((p) => clipFromPreset(p, id(), size)), ...chipTricks().animations]) {
+      expect(clipClashes(c, chips), c.name).toEqual([]);
+    }
+  });
+
+  it('a clip with a chip through another is flagged, and stops the export', async () => {
+    const { clashProblems } = await import('./clashes');
+    const { exportProblems } = await import('./export');
+    const p = newProject('t');
+    p.animations.push({ id: 'a', name: 'through', subject: 'chips', duration: 600, parts: 2, tracks: [
+      { part: 1, channel: 'z', keys: [{ at: 0, value: 0, ease: 'Linear' }, { at: 300, value: 20, ease: 'Linear' }, { at: 600, value: 0, ease: 'Linear' }] },
+    ] });
+    expect(clashProblems(p)).toHaveLength(1);
+    expect(clashProblems(p)[0]).toContain('part 1 and part 2 go through each other');
+    expect(exportProblems(p).some((x) => x.includes('"through"'))).toBe(true);
+    // The same moves made for cards are not checked: cards are not stacked solids.
+    p.animations[0].subject = 'cards';
+    expect(clashProblems(p)).toEqual([]);
+  });
+});
