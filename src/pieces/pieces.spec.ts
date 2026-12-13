@@ -86,9 +86,10 @@ describe('a stack', () => {
 describe('stack geometry', () => {
   it('rises a chip thickness at a time, and starts a new column every twenty', () => {
     const places = chipStackLayout(45, { diameter: 40, messy: 0, seed: 3 });
-    expect(places[0]).toMatchObject({ x: 0, y: 0, column: 0, row: 0 });
-    expect(places[1].y).toBeCloseTo(-3);
-    expect(places[19].y).toBeCloseTo(-57);
+    expect(places[0]).toMatchObject({ x: 0, y: 0, z: 0, column: 0, row: 0 });
+    expect(places[1].z).toBeCloseTo(3.4);
+    expect(places[19].z).toBeCloseTo(64.6);
+    expect(places[19].y).toBe(0);
     expect(places[20]).toMatchObject({ column: 1, row: 0 });
     expect(places[20].x).toBeCloseTo(44.8);
     expect(places[44]).toMatchObject({ column: 2, row: 4 });

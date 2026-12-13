@@ -101,7 +101,7 @@ console.log(`smoking ${host}`);
 await send('Page.navigate', { url: `${host}/` });
 await sleep(700);
 const tiles = JSON.parse(await evaluate(`JSON.stringify([...document.querySelectorAll('a.demo')].map(a => a.href))`));
-check(tiles.length === 20, `the home screen lists twenty demos (${tiles.length})`);
+check(tiles.length === 21, `the home screen lists twenty-one demos (${tiles.length})`);
 let reachable = 0;
 let wayBack = 0;
 let boards = 0;
@@ -716,12 +716,16 @@ const pcs = JSON.parse(await evaluate(`(async () => {
   { const { pen, r } = shot();
     out.colours = probes.map((s) => {
       const chip = s.top; const want = rgb(P.set.of(chip.value).color); const R = chip.width / 2;
-      const x0 = Math.floor((chip.x - R) * r); const y0 = Math.floor((chip.y - R) * r);
+      // A chip is seen from in front and above (chip-view.ts): its top an
+      // ellipse, raised up the screen by its height and thickness.
+      const e = (b.services.get('chip-view')?.elevation ?? 50) * Math.PI / 180;
+      const cx = chip.x, cy = chip.y - (chip.z + chip.thickness) * Math.cos(e), sq = Math.sin(e);
+      const x0 = Math.floor((cx - R) * r); const y0 = Math.floor((cy - R) * r);
       const n = Math.ceil(2 * R * r) + 2; let ring = 0, near = 0;
       const px = pen.getImageData(x0, y0, n, n).data;
       for (let y = 0; y < n; y++) for (let x = 0; x < n; x++) {
-        // From the chip's true middle, which is not on a pixel.
-        const d = Math.hypot(x0 + x + 0.5 - chip.x * r, y0 + y + 0.5 - chip.y * r) / (R * r);
+        // From the top's true middle, which is not on a pixel.
+        const d = Math.hypot((x0 + x + 0.5 - cx * r) / (R * r), (y0 + y + 0.5 - cy * r) / (R * r * sq));
         if (d < 0.57 || d > 0.62) continue;
         ring++; const i = (y * n + x) * 4;
         // Nearest, of all the set's colours, to its own.
@@ -741,7 +745,18 @@ const pcs = JSON.parse(await evaluate(`(async () => {
   const westBefore = f.banks.get('west').values.slice();
   await f.bet();
   await wait(200);
-  const inPlace = (s) => s.chips.every((c, i) => { const p = s.place(i); return Math.hypot(c.x - p.x, c.y - p.y) < 0.01 && c.shown.z === 0; });
+  // In its place: where the layout puts it, or - landed under the physics -
+  // where it came to rest, lying on the chip under it; and still.
+  const inPlace = (s) => s.chips.every((c, i) => {
+    if (c.loose) return false;
+    const p = c.lying ?? s.place(i);
+    // On the chip under it in its own column - or, first in a column, on the felt.
+    const first = s.place(i).row === 0;
+    const under = s.chips[i - 1];
+    const resting = !c.lying ? true : first ? c.lying.z < 0.6
+      : Math.abs(c.lying.z - ((under.lying?.z ?? s.place(i - 1).z) + c.thickness)) < 0.6;
+    return Math.hypot(c.x - p.x, c.y - p.y) < 0.01 && Math.abs(c.shown.z - p.z) < 0.01 && resting;
+  });
   out.bet = { banks: banks.map(value), bets: bets.map(value), total: total(), placed: bets.every(inPlace) && banks.every(inPlace),
     westBroke: !westBefore.includes(5) && f.bets.get('west').values.join() === '5,5,5' };
   await f.collect();
@@ -828,8 +843,62 @@ check(pcs.pegs.red.join() === '12,5' && pcs.pegs.blue.join() === '0,9' && pcs.pe
 check(pcs.pegPixel[0] > 120 && pcs.pegPixel[0] > pcs.pegPixel[2] * 1.6, `and the red peg is drawn in hole 12 (rgb ${pcs.pegPixel.join(',')})`);
 if (!pcs.restored) console.log(pcs.diff.join('\n'));
 check(pcs.restored, 'saving and restoring gives back the same plain-data state');
-check(pcs.draw.calls === 1 && pcs.draw.pages <= 2,
-  `chips, tokens, dice and the peg board in one draw call and ${pcs.draw.pages} atlas page(s) (${pcs.draw.instances} instances, ${pcs.draw.painted} piece pictures)`);
+// Solid chips have their own program: the table is drawn in runs, chips and
+// everything else, in order - a handful of calls, never one per piece.
+check(pcs.draw.calls <= 12 && pcs.draw.pages <= 2,
+  `chips, tokens, dice and the peg board in ${pcs.draw.calls} draw calls and ${pcs.draw.pages} atlas page(s) (${pcs.draw.instances} instances, ${pcs.draw.painted} piece pictures)`);
+// --- chips in the round: solid chips, landing and knocked over under physics ---
+console.log('\nchips in the round');
+await open('chips.html', '__felt?.pieces?.stacks?.length >= 7');
+const solid = JSON.parse(await evaluate(`(async () => {
+  const f = __felt; const b = f.board;
+  const wait = (ms) => new Promise(r => setTimeout(r, ms));
+  const until = async (test, ms = 8000) => { const t = performance.now(); while (performance.now() - t < ms) { if (test()) return true; await wait(50); } return false; };
+  const out = {};
+  // A stack's chips are piled in height, and drawn: pixels over its column, above the felt.
+  const greens = f.rack.find((s) => s.id === 'greens');
+  out.heights = greens.chips.slice(0, 20).every((c, i) => Math.abs(c.z - i * c.thickness) < 1e-6);
+  { const c = b.snapshotCanvas(); const pen = c.getContext('2d'); const r = c.width / b.width;
+    const top = greens.chips[19]; const e = (b.services.get('chip-view')?.elevation ?? 50) * Math.PI / 180;
+    const y = top.y - (top.z + top.thickness) * Math.cos(e) - 2;
+    const px = pen.getImageData(Math.round(top.x * r), Math.round(y * r), 1, 1).data;
+    out.topPixel = [px[0], px[1], px[2]]; }
+  // Ten dropped: each lands on the one before, one after another, and lies still.
+  const value = f.bank.value;
+  await f.drop(10);
+  await until(() => !f.motion().busy);
+  out.dropped = { count: f.bet.count, total: f.bank.value + f.bet.value === value,
+    stacked: f.bet.chips.every((c, i) => !c.loose && c.lying && (i === 0 ? c.lying.z < 0.5 : Math.abs(c.lying.z - f.bet.chips[i - 1].lying.z - c.thickness) < 0.6)),
+    upright: f.bet.chips.every((c) => Math.abs(c.lying.tilt) < 0.08 && Math.abs(c.lying.turn) < 0.08),
+    bodies: f.motion().world.bodies.length };
+  // Knocked over: the tallest goes over and its chips lie spread over the felt - still the stack's.
+  const tallest = [...f.rack].sort((a, b) => b.count - a.count)[0];
+  const count = tallest.count;
+  f.knock(1);
+  await wait(100);
+  out.moving = f.motion().busy;
+  await until(() => !f.motion().busy, 15000);
+  const spread = Math.max(...tallest.chips.map((c) => Math.hypot(c.x - tallest.x, c.y - tallest.y)));
+  out.knocked = { count: tallest.count === count, spread, lying: tallest.chips.every((c) => c.lying && !c.loose),
+    low: Math.max(...tallest.chips.map((c) => c.z)) < 20 * tallest.chips[0].thickness * 0.5, bodies: f.motion().world.bodies.length };
+  // Squared up: every chip back in its column.
+  f.squareUp();
+  const squared = () => f.rack.every((s) => s.chips.every((c, i) => !c.lying && Math.hypot(c.x - s.place(i).x, c.y - s.place(i).y) < 0.01 && Math.abs(c.z - s.place(i).z) < 0.01));
+  out.squared = await until(squared, 3000);
+  return JSON.stringify(out);
+})()`));
+check(solid.heights, 'a stack is chips piled in height, a chip\'s thickness each');
+check(Math.abs(solid.topPixel[0] - 19) + Math.abs(solid.topPixel[1] - 70) + Math.abs(solid.topPixel[2] - 58) > 90,
+  `the top of a tall stack is drawn high above the felt: chip there, not felt (rgb ${solid.topPixel})`);
+check(solid.dropped.count === 10 && solid.dropped.total, `ten chips dropped into the bet, nothing lost (${solid.dropped.count})`);
+check(solid.dropped.stacked && solid.dropped.upright, 'each landed on the one before it and lies flat, where it came to rest');
+check(solid.dropped.bodies === 0, 'and the physics let go of them all once still');
+check(solid.moving, 'knocked, the stack moves under the physics');
+check(solid.knocked.count && solid.knocked.lying && solid.knocked.spread > 60 && solid.knocked.low,
+  `and goes over: its chips lie spread across the felt, still its own (${solid.knocked.spread.toFixed(0)} units)`);
+check(solid.knocked.bodies === 0, 'and the physics let go of them once still');
+check(solid.squared, 'squared up, every chip is back in its column');
+
 // --- magnetic stacks: flicked near its suit, it is drawn in -----------------
 console.log('\nmagnetic stacks');
 await open('magnets.html', '__felt?.deck?.().length === 52');

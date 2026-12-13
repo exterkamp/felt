@@ -465,12 +465,25 @@ pieces.restore(saved);
   up, the fewest that do; otherwise the smallest chip whose change lets it
   pay is broken first), `colorUp`, `stackValue`, `exactChips` - over a
   `ChipSet` of any denominations, not only the casino's.
-- **A stack looks like one** from straight above: each chip a thickness
-  further up the board than the one under it, so every chip's rim shows as a
-  sliver, edge spots and all; nudged and turned a little from the stack's
-  seed (`chipStackLayout`: the same mess on every screen, and a chip added
-  never moves the others), twenty to a column. Moves change the stacks at
-  once and fly the chips; `split`, `merge`, `breakChip` and `colorUp` too.
+- **Chips are solids.** The table is drawn from straight above, but chips
+  alone are seen from in front at their own angle (`chipViewOf(board)
+  .elevation`, 50 degrees by default): each a cylinder the shader finds a
+  pixel at a time, its face an ellipse, its striped edge below it, lit and
+  shadowed. A stack is chips piled in height, a chip's thickness each,
+  nudged and turned a little from the stack's seed (`chipStackLayout`: the
+  same mess on every screen, and a chip added never moves the others),
+  twenty to a column. A chip is put, dragged and picked where it rests on
+  the felt, as a flat one would be. Moves change the stacks at once and fly
+  the chips; `split`, `merge`, `breakChip` and `colorUp` too.
+- **Chips land under physics.** A moved chip flies to just over its place
+  and is let fall the last little way onto the chips under it: it clicks,
+  rocks and lies where it came to rest (`chip.lying`), one after another
+  however many come at once. `pieces.knock(stack, towards, force)` shoves a
+  stack: a nudge rocks it back, a blow sends it over, its chips lying spread
+  across the felt - still its own - until `stack.squareUp()`. Underneath is
+  `ChipWorld`, a small deterministic rigid-body world for chips alone
+  (position-based, substepped, a stack one body until it breaks), stepped
+  on the board's clock by `ChipMotion`. `settle: false` on a move skips it.
 - **Tokens**: a disc or a pill with a label - `D`, `SB`, `PASS` - or a plain
   player colour. `moveTo` slides one, lifted a little; dragged it can be
   flicked.

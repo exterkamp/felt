@@ -1,5 +1,6 @@
 import { CARD_INDEX_FONT, DISPLAY_FONT } from '../core/fonts.js';
 import { seeded } from '../core/shuffle.js';
+import type { Region } from '../gl/atlas.js';
 import type { Board } from '../scene/board.js';
 import { type Denomination, chipLabel } from './chips.js';
 import type { PegTrack } from './pegging.js';
@@ -114,6 +115,48 @@ export function chipLook(board: Board, denom: Denomination, diameter: number): P
   const face = PieceArt.of(board).region(key, diameter, diameter, (pen) => paintChip(pen, diameter, denom),
     `700 12px ${CARD_INDEX_FONT}`);
   return { face, width: diameter, height: diameter, edge: shade(denom.color, 0.45), edgeWidth: 0.7 };
+}
+
+/**
+ * A chip's edge, unrolled: round the chip left to right (from the angle
+ * -180 degrees on its face, as atan2 has it), and down its thickness. The
+ * body, with each of the face's six spots carried down the side, split by
+ * the same hairline, and a little shade where it rounds into the caps.
+ */
+export function paintChipEdge(pen: Pen, w: number, h: number, denom: Denomination): void {
+  pen.fillStyle = denom.color;
+  pen.fillRect(0, 0, w, h);
+  pen.fillStyle = denom.spot;
+  const half = (TAU / 6) * 0.2;
+  const split = Math.max(0.6, w * 0.004);
+  for (let i = 0; i < 6; i++) {
+    // The face's spot i sits at this angle (y down, as atan2 reads the face).
+    let a = (i / 6) * TAU - Math.PI / 2;
+    if (a > Math.PI) a -= TAU;
+    const u = (a / TAU + 0.5) * w;
+    const width = (half * 2 / TAU) * w;
+    for (const at of [u, u - w, u + w]) {
+      pen.fillRect(at - width / 2, 0, width, h);
+      pen.fillStyle = denom.color;
+      pen.fillRect(at - split / 2, 0, split, h);
+      pen.fillStyle = denom.spot;
+    }
+  }
+  const rim = pen.createLinearGradient(0, 0, 0, h);
+  rim.addColorStop(0, 'rgba(0,0,0,0.22)');
+  rim.addColorStop(0.18, 'rgba(0,0,0,0)');
+  rim.addColorStop(0.82, 'rgba(0,0,0,0)');
+  rim.addColorStop(1, 'rgba(0,0,0,0.3)');
+  pen.fillStyle = rim;
+  pen.fillRect(0, 0, w, h);
+}
+
+/** A chip's edge strip, painted once per denomination and size. */
+export function chipEdgeLook(board: Board, denom: Denomination, diameter: number): Region {
+  const key = `chip-edge:${denom.value}:${denom.color}:${denom.spot}:${diameter}`;
+  // Round the whole chip, and tall enough that the spots' sides stay crisp.
+  const w = Math.ceil(Math.PI * diameter);
+  return PieceArt.of(board).region(key, w, 12, (pen) => paintChipEdge(pen, w, 12, denom));
 }
 
 // --- tokens ------------------------------------------------------------------

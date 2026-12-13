@@ -5,8 +5,10 @@ import type { Dispose } from '../runtime/disposables.js';
 import { animatorOf } from '../scene/animator.js';
 import type { Board, BoardPointer } from '../scene/board.js';
 import type { Node } from '../scene/node.js';
+import { seeded } from '../core/shuffle.js';
 import { ChipSet, type Payment, exactChips, makeChange } from './chips.js';
-import { Chip, ChipStack, type ChipStackOptions, PIECE_FLYING_DEPTH, type StackHost } from './chip-stack.js';
+import { ChipMotion } from './chip-motion.js';
+import { Chip, ChipStack, type ChipStackOptions, PIECE_FLYING_DEPTH, type StackHost, seedOf } from './chip-stack.js';
 import { rollDice } from './dice.js';
 import { Die, type DieOptions } from './die.js';
 import type { PegState } from './pegging.js';
@@ -44,7 +46,16 @@ export interface ChipMoveOptions {
   instant?: boolean;
   /** Recorded on the `move` event. */
   by?: string;
+  /**
+   * Each chip lands under the physics: let fall the last little way onto the
+   * chips under it, it rocks and lies where it comes to rest. False puts it
+   * squarely in its place. Default true.
+   */
+  settle?: boolean;
 }
+
+/** How far above its place a chip is let fall, at the end of a flight. */
+const DROP = 7;
 
 export interface PiecesMove {
   chips: readonly Chip[];
@@ -209,11 +220,63 @@ export class Pieces implements StackHost {
         const at = to.chips.indexOf(chip);
         chip.depth = to.depthOf(at);
         const p = to.place(at);
-        chip.setPosition(p.x, p.y, 0);
+        chip.setPosition(p.x, p.y, p.z);
         chip.angle = p.angle;
       }
       options.onRest?.();
     });
+  }
+
+  /** Takes a chip's height from where it is to `z` over a flight, alongside the throw that moves it across. */
+  private rise(chip: Chip, z: number, duration: number, delay: number): void {
+    this.board.tweens.add({ targets: chip, z, duration, delay, ease: 'Cubic.easeOut' });
+  }
+
+  /**
+   * The end of a flight: the chip, just above its place, let fall under the
+   * physics onto the chips under it (held still), where it rocks and lies -
+   * and stays, where it came to rest, until the stack is squared up.
+   */
+  private land(chip: Chip, to: ChipStack, flight: number, vx: number, vy: number): Promise<void> {
+    const motion = ChipMotion.of(this.board);
+    const at = to.chips.indexOf(chip);
+    // The chips under it in its own column: a tall stack is columns side by side.
+    const per = to.layoutOptions.perColumn ?? 20;
+    const from = Math.floor(at / per) * per;
+    const under = to.chips.slice(from, at).filter((c) => !c.loose && !motion.riding(c));
+    // A little off level, from the chip and its place: every landing rocks its own way.
+    const r = seeded(seedOf(`${to.id}:${at}:${flight}`));
+    return motion.land(to, chip, under, {
+      vx, vy, vz: -60,
+      wx: (r() - 0.5) * 6, wy: (r() - 0.5) * 6, wz: (r() - 0.5) * 2,
+    }).then(() => {
+      if (this.moving.get(chip) === flight) this.moving.delete(chip);
+      if (chip.stack === to && !chip.isDestroyed) chip.depth = to.depthOf(to.chips.indexOf(chip));
+      to.layout();
+    });
+  }
+
+  /**
+   * Knocks a stack: a shove at its top towards `towards` (a board point),
+   * `force` 0-1 from a nudge it rocks back from to a blow that sends it
+   * over. Its chips stay its own, lying where they fall, until it is
+   * squared up (`ChipStack.squareUp`). Resolves when they have all stopped.
+   */
+  knock(stack: ChipStack, towards: { x: number; y: number }, force = 1): Promise<void> {
+    if (stack.empty) return Promise.resolve();
+    const dx = towards.x - stack.x, dy = towards.y - stack.y;
+    const len = Math.hypot(dx, dy) || 1;
+    const ux = dx / len, uy = dy / len;
+    // Tipped over its far edge: a nudge rocks it back, a blow takes it past
+    // the angle its chips slide at, and it comes apart.
+    const hard = force >= 0.6;
+    // Each column of a tall stack is its own body: they go over side by side.
+    const per = stack.layoutOptions.perColumn ?? 20;
+    const columns: Chip[][] = [];
+    for (let i = 0; i < stack.count; i += per) columns.push(stack.chips.slice(i, i + per));
+    const motion = ChipMotion.of(this.board);
+    return Promise.all(columns.map((column) => motion.tip(column, ux, uy, force * 5, force * 25, hard ? 0.06 : undefined)))
+      .then(() => stack.layout());
   }
 
   /**
@@ -242,24 +305,29 @@ export class Pieces implements StackHost {
       this.moving.set(chip, flight);
       chip.depth = PIECE_FLYING_DEPTH + flight;
       const distance = Math.hypot(place.x - chip.x, place.y - chip.y);
+      const duration = options.duration ?? Math.min(620, 260 + distance * 0.7);
+      const settle = options.settle ?? true;
+      // Up and over to just above its place, then let fall onto the chips under it.
+      this.rise(chip, place.z + (settle ? DROP : 0), duration, i * stagger);
       return throwCard(this.board, chip, place, {
-        duration: options.duration ?? Math.min(620, 260 + distance * 0.7),
+        duration,
         delay: i * stagger,
         spins: 0,
         arc: options.arc ?? 18,
         pop: false,
         ease: 'Cubic.easeOut',
-      }).then(() => {
-        if (this.moving.get(chip) !== flight) return;
+      }).then((): Promise<void> | undefined => {
+        if (this.moving.get(chip) !== flight) return undefined;
+        if (chip.stack !== to || chip.isDestroyed) { this.moving.delete(chip); return undefined; }
+        if (settle) return this.land(chip, to, flight, 0, 0);
         this.moving.delete(chip);
-        if (chip.stack === to && !chip.isDestroyed) {
-          const at = to.chips.indexOf(chip);
-          chip.depth = to.depthOf(at);
-          const p = to.place(at);
-          chip.setPosition(p.x, p.y, 0);
-          chip.angle = p.angle;
-          void popCard(this.board, chip, 0.03);
-        }
+        const at = to.chips.indexOf(chip);
+        chip.depth = to.depthOf(at);
+        const p = to.place(at);
+        chip.setPosition(p.x, p.y, p.z);
+        chip.angle = p.angle;
+        void popCard(this.board, chip, 0.03);
+        return undefined;
       });
     })).then(() => undefined);
   }

@@ -14,11 +14,16 @@ export type { PegMove, PegState, PegTrack, PegTrackOptions } from './pegging.js'
 export { Piece, PieceArt } from './piece.js';
 export type { PieceLook } from './piece.js';
 export {
-  CASINO_DICE, IVORY_DICE, chipLook, dieFaceLook, paintChip, paintDieFace, paintPeg, paintPegBoard, paintToken,
+  CASINO_DICE, IVORY_DICE, chipEdgeLook, chipLook, paintChipEdge, dieFaceLook, paintChip, paintDieFace, paintPeg, paintPegBoard, paintToken,
   pegBoardLook, pegLook, tokenLook,
 } from './piece-paint.js';
 export type { DieStyle, TokenStyle } from './piece-paint.js';
-export { Chip, ChipStack, PIECE_DEPTH, PIECE_FLYING_DEPTH } from './chip-stack.js';
+export { CHIP_THICKNESS, Chip, ChipStack, PIECE_DEPTH, PIECE_FLYING_DEPTH } from './chip-stack.js';
+export { DEFAULT_CHIP_VIEW, chipHit, chipViewOf, riseOf } from './chip-view.js';
+export type { ChipView } from './chip-view.js';
+export { ChipBody, ChipWorld } from './chip-physics.js';
+export type { ChipBodyOptions, ChipWorldOptions } from './chip-physics.js';
+export { ChipMotion } from './chip-motion.js';
 export type { ChipStackOptions } from './chip-stack.js';
 export { Token } from './token.js';
 export type { TokenOptions } from './token.js';

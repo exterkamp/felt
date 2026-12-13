@@ -45,8 +45,9 @@ nothing at all. It is 21 kB gzipped, with no dependencies.
   except for holes cut round zones, cards or rectangles. The holes follow
   their targets and take the pointer, and a caption with Back and Next sits
   where it covers none of them.
-- **More than cards.** Chips that make change, a dealer button, seeded dice
-  and a cribbage peg board.
+- **More than cards.** Chips that make change, drawn as solids at their own
+  angle and landing under physics; a dealer button, seeded dice and a
+  cribbage peg board.
 - **Paint for the felt.** Lettering, outlines, SVG art and nine classic
   borders, enough for blackjack, baccarat and craps layouts.
 - **A real engine.** One loop, scenes, the page lifecycle, lost-context

@@ -266,6 +266,234 @@ void main() {
 }
 `;
 
+// Solid chips have a program of their own: the same instances, the same
+// attributes, drawn where they fall in the back-to-front order (the renderer
+// switches program between runs of cards and runs of chips). Folded into the
+// cards' program, the ray-casting made every card's pixel dearer - three times
+// on a software GPU, and in registers on a phone's - even on a table with no
+// chips on it.
+export const CHIP_VERTEX = /* glsl */ `#version 300 es
+precision highp float;
+${PROJECT}
+layout(location = 0) in vec2 a_grid;
+layout(location = 1) in vec4 i_place;   // x, y, z, angle (rad)
+layout(location = 2) in vec4 i_pose;    // tilt, turn, bow, alpha
+layout(location = 3) in vec4 i_size;    // width, height, radius, margin
+layout(location = 4) in vec4 i_front;   // uv rect of the side facing the camera
+layout(location = 5) in vec4 i_back;    // uv rect of the side facing away
+layout(location = 6) in vec4 i_layers;  // front layer, back layer, kind, shadow
+layout(location = 7) in vec4 i_edge;    // front edge rgb, back edge rgb, their widths
+layout(location = 8) in vec4 i_tint;    // tint rgb, extra lens, a shadow's lift, shine
+
+out vec2 v_local;
+flat out vec4 v_front;
+flat out vec4 v_back;
+flat out vec4 v_layers;
+flat out vec4 v_size;
+flat out vec4 v_edge;
+flat out vec3 v_tint;
+flat out float v_alpha;
+flat out float v_lift;
+flat out float v_margin;
+flat out vec2 v_down;
+flat out vec3 v_normal;  // the front's normal, on the board
+// The same in the card's own frame - how it is tipped and rolled - and, in w,
+// how much it shines. One vector rather than two: varyings are few on a phone.
+flat out vec4 v_lean;
+
+vec3 rgb(float packed) {
+  return vec3(floor(packed / 65536.0), mod(floor(packed / 256.0), 256.0), mod(packed, 256.0)) / 255.0;
+}
+
+// A solid chip (kind 3): a quad flat on the board round where the chip shows,
+// seen at the chips' own angle (see chipLook in pieces/piece-paint.ts). The
+// table is drawn from straight above; a chip alone is drawn as if from
+// i_size.z radians above the table, from the bottom of the board - so a stack
+// rises up the screen and its edges show. Its anchor (i_place.xy) is the
+// point on the table under it; its centre is i_place.z + half its thickness
+// above that, which the fragment shader finds by casting a ray per pixel.
+void main() {
+  float r = i_size.x * 0.5;
+  float t = i_size.y;
+  float e = i_size.z;
+  float s = sin(e), c = cos(e);
+  float z = max(0.0, i_place.z);
+  float reach = sqrt(r * r + t * t * 0.25);
+  float centre = -(z + t * 0.5) * c;
+  float m = i_size.w;
+  // Its shadow lies on the table under it, thrown down the board as it lifts.
+  float drop = i_layers.w > 0.0 ? 1.5 + z * 0.45 : 0.0;
+  float spread = i_layers.w > 0.0 ? r * (0.45 + min(z, 120.0) * 0.006) : 0.0;
+  vec2 lo = vec2(-reach - m - spread - drop * 0.6, min(centre - reach, -r * s - spread) - m);
+  vec2 hi = vec2(reach + m + spread + drop * 0.6, max(centre + reach, r * s + spread + drop) + m);
+  vec2 local = mix(lo, hi, a_grid);
+  vec2 at = mix(u_vanish, i_place.xy, u_local);
+  gl_Position = projectAt(vec3(i_place.xy + local, 0.0), at, u_distance);
+  v_local = local;
+  v_front = i_front;
+  v_back = i_back;
+  v_layers = i_layers;
+  v_size = i_size;
+  // Its turn about the table's normal, its tilt and its turn - and its gloss.
+  v_edge = vec4(i_place.w, i_pose.x, i_pose.y, i_tint.w);
+  v_tint = rgb(i_tint.x);
+  v_alpha = i_pose.w;
+  v_lift = z;
+  v_margin = m;
+  v_down = vec2(0.0);
+  v_normal = vec3(0.0, 0.0, 1.0);
+  v_lean = vec4(0.0);
+}
+
+`;
+
+export const CHIP_FRAGMENT = /* glsl */ `#version 300 es
+precision highp float;
+precision highp sampler2DArray;
+uniform sampler2DArray u_atlas;
+uniform float u_frontFacing; // 1 if the GPU's front face is the camera-facing one
+uniform float u_additiveAlpha; // 1 where the page composites the canvas: see the sprite branch
+
+in vec2 v_local;
+flat in vec4 v_front;
+flat in vec4 v_back;
+flat in vec4 v_layers;
+flat in vec4 v_size;
+flat in vec4 v_edge;
+flat in vec3 v_tint;
+flat in float v_alpha;
+flat in float v_lift;
+flat in float v_margin;
+flat in vec2 v_down;
+flat in vec3 v_normal;
+flat in vec4 v_lean;
+
+out vec4 colour;
+
+const vec3 LIGHT = vec3(-0.36, -0.48, 0.8);
+
+// --- solid chips --------------------------------------------------------------
+// A chip is a cylinder, and each pixel of its quad casts a ray along the
+// chips' line of sight to find it: the face on a cap, the edge strip on the
+// side. Anything about a chip that the instance carries (see chipVertex):
+//   v_size  diameter, thickness, the view's elevation, margin
+//   v_edge  turn about the table's normal, tilt, turn, gloss
+//   v_lift  how high its bottom is off the table
+//   v_front the face's picture; v_back the edge strip's (round, then up)
+
+mat3 chipRotation() {
+  float ca = cos(v_edge.x), sa = sin(v_edge.x);
+  float ct = cos(v_edge.y), st = sin(v_edge.y);
+  float cy = cos(v_edge.z), sy = sin(v_edge.z);
+  // Ry(turn), then Rx(tilt), then Rz(angle): as a card is posed. Column-major.
+  mat3 ry = mat3(cy, 0.0, -sy, 0.0, 1.0, 0.0, sy, 0.0, cy);
+  mat3 rx = mat3(1.0, 0.0, 0.0, 0.0, ct, st, 0.0, -st, ct);
+  mat3 rz = mat3(ca, sa, 0.0, -sa, ca, 0.0, 0.0, 0.0, 1.0);
+  return rz * rx * ry;
+}
+
+// The chip seen at screen offset q from its anchor: premultiplied colour, or nothing.
+vec4 chipAt(vec2 q, mat3 m, float layerFace, float layerEdge) {
+  float e = v_size.z;
+  float s = sin(e), c = cos(e);
+  float r = v_size.x * 0.5;
+  float h = v_size.y * 0.5;
+  vec3 toward = vec3(0.0, c, s);               // from the table towards the eye
+  vec3 origin = vec3(q.x, q.y / s, 0.0);        // where the ray meets the table
+  vec3 centre = vec3(0.0, 0.0, v_lift + h);
+  mat3 inv = transpose(m);
+  vec3 o = inv * (origin - centre);
+  vec3 d = inv * toward;
+  float best = -1e9;
+  vec3 n = vec3(0.0);
+  vec3 p = vec3(0.0);
+  // The two caps.
+  if (abs(d.z) > 1e-5) {
+    for (int k = 0; k < 2; k++) {
+      float side = k == 0 ? 1.0 : -1.0;
+      float l = (side * h - o.z) / d.z;
+      vec3 at = o + d * l;
+      if (dot(at.xy, at.xy) <= r * r && l > best) { best = l; p = at; n = vec3(0.0, 0.0, side); }
+    }
+  }
+  // The edge: the nearer root is the larger one, towards the eye.
+  float a = dot(d.xy, d.xy);
+  if (a > 1e-6) {
+    float b = dot(o.xy, d.xy);
+    float cc = dot(o.xy, o.xy) - r * r;
+    float disc = b * b - a * cc;
+    if (disc >= 0.0) {
+      float l = (-b + sqrt(disc)) / a;
+      vec3 at = o + d * l;
+      if (abs(at.z) <= h && l > best) { best = l; p = at; n = vec3(at.xy / r, 0.0); }
+    }
+  }
+  if (best < -1e8) return vec4(0.0);
+
+  vec4 texel;
+  float rim = 0.0;
+  if (n.z != 0.0) {
+    // A cap: the face, the bottom one mirrored so it reads the right way over.
+    vec2 f = vec2(p.x * n.z, p.y) / r * 0.5 + 0.5;
+    vec2 uv = mix(v_front.xy, v_front.zw, clamp(f, 0.0, 1.0));
+    texel = textureLod(u_atlas, vec3(uv, layerFace), 0.0);
+    rim = smoothstep(0.9, 1.0, length(p.xy) / r);
+  } else {
+    float u = atan(p.y, p.x) / 6.2831853 + 0.5;
+    float v = 0.5 - p.z / (2.0 * h);
+    vec2 uv = mix(v_back.xy, v_back.zw, vec2(u, clamp(v, 0.0, 1.0)));
+    texel = textureLod(u_atlas, vec3(uv, layerEdge), 0.0);
+    rim = smoothstep(0.55, 1.0, abs(p.z) / h);
+  }
+  vec3 normal = normalize(m * n);
+  vec3 light = normalize(LIGHT);
+  float lambert = max(dot(normal, light), 0.0);
+  // Clay, not paper: a broad soft light, the edge in its own shade, and a
+  // rounded rim catching a little more light where the cap meets the edge.
+  float shade = 0.58 + 0.42 * lambert;
+  shade *= 1.0 - 0.1 * rim;
+  vec3 half_ = normalize(light + toward);
+  float spec = pow(clamp(dot(normal, half_), 1e-4, 1.0), 28.0) * (0.12 + 0.35 * v_edge.w);
+  vec3 lit = texel.rgb * shade * v_tint + vec3(spec + rim * 0.05) * texel.a;
+  return vec4(min(lit, vec3(texel.a)), texel.a);
+}
+
+// Its shadow on the table, under where it lies or falls.
+float chipShadow(vec2 q) {
+  float e = v_size.z;
+  float s = sin(e);
+  float r = v_size.x * 0.5;
+  float z = v_lift;
+  vec2 drop = vec2(0.6, 1.0) * (1.5 + z * 0.45);
+  vec2 radii = vec2(r, r * s) * (1.04 + min(z, 120.0) * 0.006);
+  // Softer the higher it is, but never past the quad round it.
+  float soft = min(0.08 + z * 0.004, 0.35);
+  float k = length((q - drop) / radii);
+  float wide = (1.0 - smoothstep(1.0 - soft, 1.0 + soft, k)) * 0.32;
+  // Pressed close to the table, a darker line where it touches.
+  float near = 1.0 - smoothstep(0.0, 6.0, z);
+  float contact = (1.0 - smoothstep(0.92, 1.06, length((q - vec2(0.3, 0.6)) / vec2(r, r * s)))) * 0.3 * near;
+  return max(wide / (1.0 + z * 0.008), contact) * v_layers.w;
+}
+
+void main() {
+  mat3 m = chipRotation();
+  // Four rays a pixel, in a rotated grid: the round edge stays smooth.
+  vec2 px = fwidth(v_local);
+  vec4 sum = vec4(0.0);
+  sum += chipAt(v_local + px * vec2(-0.125, -0.375), m, v_layers.x, v_layers.y);
+  sum += chipAt(v_local + px * vec2(0.375, -0.125), m, v_layers.x, v_layers.y);
+  sum += chipAt(v_local + px * vec2(0.125, 0.375), m, v_layers.x, v_layers.y);
+  sum += chipAt(v_local + px * vec2(-0.375, 0.125), m, v_layers.x, v_layers.y);
+  vec4 chip = sum * 0.25;
+  float shadow = v_layers.w > 0.0 && chip.a < 0.999 ? chipShadow(v_local) : 0.0;
+  float alpha = chip.a + shadow * (1.0 - chip.a);
+  colour = vec4(chip.rgb, alpha) * v_alpha;
+  if (colour.a <= 0.002) discard;
+}
+
+`;
+
 // The trail: one full-board picture that cards are stamped into and never
 // rubbed out, drawn under everything else (see Trail in scene/trail.ts).
 export const TRAIL_VERTEX = /* glsl */ `#version 300 es

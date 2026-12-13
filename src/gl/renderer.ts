@@ -1,6 +1,6 @@
 import { Atlas } from './atlas.js';
 import {
-  CARD_ROWS, INSTANCE_FLOATS, INSTANCE_FRAGMENT, INSTANCE_VERTEX, TRAIL_FRAGMENT, TRAIL_VERTEX,
+  CARD_ROWS, CHIP_FRAGMENT, CHIP_VERTEX, INSTANCE_FLOATS, INSTANCE_FRAGMENT, INSTANCE_VERTEX, TRAIL_FRAGMENT, TRAIL_VERTEX,
 } from './shaders.js';
 
 // The renderer: one texture, one instanced draw.
@@ -8,7 +8,9 @@ import {
 // The board hands it a list already sorted back to front. Every card and
 // sprite in it writes 32 floats into one buffer and the whole list is drawn
 // with a single drawElementsInstanced - a deck, a table of four hands and a
-// discard pile is one call.
+// discard pile is one call. Solid chips (kind 3) have a program of their
+// own: the list is drawn in runs, switching program where cards give way to
+// chips and back, so the order is kept and a table of cards is still one call.
 
 export interface InstanceItem {
   readonly drawKind: 'instance';
@@ -80,6 +82,8 @@ export class Renderer {
   // it - so it is made in `setup`, which a restored context runs again.
   private cardProgram!: WebGLProgram;
   private cardUniforms!: Uniforms;
+  private chipProgram!: WebGLProgram;
+  private chipUniforms!: Uniforms;
   private cardVao!: WebGLVertexArrayObject;
   /**
    * Instance buffers, used in turn. Re-specifying one buffer every frame
@@ -172,6 +176,8 @@ export class Renderer {
     this.generation++;
     this.cardProgram = link(gl, INSTANCE_VERTEX, INSTANCE_FRAGMENT);
     this.cardUniforms = uniforms(gl, this.cardProgram, [...PROJECTION_UNIFORMS, 'u_frontFacing', 'u_additiveAlpha']);
+    this.chipProgram = link(gl, CHIP_VERTEX, CHIP_FRAGMENT);
+    this.chipUniforms = uniforms(gl, this.chipProgram, PROJECTION_UNIFORMS);
 
     // The card: two columns and CARD_ROWS rows of quads, unit square.
     const grid: number[] = [];
@@ -470,22 +476,41 @@ export class Renderer {
     gl.bufferSubData(gl.ARRAY_BUFFER, 0, this.instances, 0, used);
 
     if (count) {
-      gl.useProgram(this.cardProgram);
-      this.setProjection(this.cardUniforms, camera);
       // The grid is wound clockwise on screen, so that is the side facing
       // the camera; the shader shows the back on the other.
       gl.frontFace(gl.CW);
-      gl.uniform1f(this.cardUniforms['u_frontFacing'], 1);
-      gl.uniform1f(this.cardUniforms['u_additiveAlpha'], this.transparent ? 1 : 0);
       gl.bindVertexArray(this.cardVao);
-      this.pointInstances(0);
-      if (bowed) {
-        gl.drawElementsInstanced(gl.TRIANGLES, this.indexCount, gl.UNSIGNED_SHORT, 0, count);
-      } else {
-        gl.drawElementsInstanced(gl.TRIANGLES, 6, gl.UNSIGNED_SHORT, this.quadOffset, count);
-        this.flatDraws++;
+      // In runs: cards and sprites in theirs, solid chips in theirs, in order.
+      let first = 0;
+      let current: 'card' | 'chip' | undefined;
+      const kindAt = (i: number) => (instances[i * INSTANCE_FLOATS + 22] > 2.5 ? 'chip' : 'card');
+      for (let i = 0; i <= count; i++) {
+        const kind = i < count ? kindAt(i) : undefined;
+        if (i > first && kind !== kindAt(first)) {
+          const run = kindAt(first);
+          if (run !== current) {
+            current = run;
+            if (run === 'chip') {
+              gl.useProgram(this.chipProgram);
+              this.setProjection(this.chipUniforms, camera);
+            } else {
+              gl.useProgram(this.cardProgram);
+              this.setProjection(this.cardUniforms, camera);
+              gl.uniform1f(this.cardUniforms['u_frontFacing'], 1);
+              gl.uniform1f(this.cardUniforms['u_additiveAlpha'], this.transparent ? 1 : 0);
+            }
+          }
+          this.pointInstances(first);
+          if (run === 'card' && bowed) {
+            gl.drawElementsInstanced(gl.TRIANGLES, this.indexCount, gl.UNSIGNED_SHORT, 0, i - first);
+          } else {
+            gl.drawElementsInstanced(gl.TRIANGLES, 6, gl.UNSIGNED_SHORT, this.quadOffset, i - first);
+            if (run === 'card') this.flatDraws++;
+          }
+          this.drawCalls++;
+          first = i;
+        }
       }
-      this.drawCalls++;
     }
     gl.bindVertexArray(null);
     gl.frontFace(gl.CCW);
@@ -502,5 +527,6 @@ export class Renderer {
     for (const buffer of this.instanceBuffers) gl.deleteBuffer(buffer);
     gl.deleteVertexArray(this.cardVao);
     gl.deleteProgram(this.cardProgram);
+    gl.deleteProgram(this.chipProgram);
   }
 }
