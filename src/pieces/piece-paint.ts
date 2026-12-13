@@ -56,6 +56,9 @@ function fitText(pen: Pen, text: string, x: number, y: number, maxWidth: number,
 
 // --- chips -------------------------------------------------------------------
 
+/** How many spots a chip has round its edge: 2 to 16. */
+const chipStripes = (denom: Denomination) => Math.max(2, Math.min(16, Math.round(denom.stripes ?? 6)));
+
 /** The face of a chip: edge spots, a ring, a cream inlay with its value. */
 export function paintChip(pen: Pen, d: number, denom: Denomination): void {
   const r = d / 2;
@@ -69,18 +72,19 @@ export function paintChip(pen: Pen, d: number, denom: Denomination): void {
   pen.beginPath();
   pen.arc(c, c, r, 0, TAU);
   pen.fill();
-  // Six edge spots, each split by a hairline of the body colour.
+  // The edge spots, each split by a hairline of the body colour.
+  const spots = chipStripes(denom);
   pen.fillStyle = denom.spot;
-  for (let i = 0; i < 6; i++) {
-    const a = (i / 6) * TAU - Math.PI / 2;
-    const half = (TAU / 6) * 0.2;
+  for (let i = 0; i < spots; i++) {
+    const a = (i / spots) * TAU - Math.PI / 2;
+    const half = (TAU / spots) * 0.2;
     sector(pen, c, c, r * 0.74, r * 1.01, a - half, a + half);
     pen.fill();
   }
   pen.strokeStyle = denom.color;
   pen.lineWidth = Math.max(0.35, r * 0.035);
-  for (let i = 0; i < 6; i++) {
-    const a = (i / 6) * TAU - Math.PI / 2;
+  for (let i = 0; i < spots; i++) {
+    const a = (i / spots) * TAU - Math.PI / 2;
     pen.beginPath();
     pen.moveTo(c + Math.cos(a) * r * 0.74, c + Math.sin(a) * r * 0.74);
     pen.lineTo(c + Math.cos(a) * r, c + Math.sin(a) * r);
@@ -95,7 +99,7 @@ export function paintChip(pen: Pen, d: number, denom: Denomination): void {
   pen.stroke();
   pen.setLineDash([]);
   // The inlay, and its value.
-  pen.fillStyle = '#f6f1e3';
+  pen.fillStyle = denom.inlay ?? '#f6f1e3';
   pen.beginPath();
   pen.arc(c, c, r * 0.54, 0, TAU);
   pen.fill();
@@ -111,7 +115,7 @@ export function paintChip(pen: Pen, d: number, denom: Denomination): void {
 
 /** A chip's look, painted once per denomination and size. */
 export function chipLook(board: Board, denom: Denomination, diameter: number): PieceLook {
-  const key = `chip:${denom.value}:${denom.color}:${denom.spot}:${denom.ink ?? ''}:${denom.label ?? ''}:${diameter}`;
+  const key = `chip:${denom.value}:${denom.color}:${denom.spot}:${denom.ink ?? ''}:${denom.label ?? ''}:${chipStripes(denom)}:${denom.inlay ?? ''}:${diameter}`;
   const face = PieceArt.of(board).region(key, diameter, diameter, (pen) => paintChip(pen, diameter, denom),
     `700 12px ${CARD_INDEX_FONT}`);
   return { face, width: diameter, height: diameter, edge: shade(denom.color, 0.45), edgeWidth: 0.7 };
@@ -127,11 +131,12 @@ export function paintChipEdge(pen: Pen, w: number, h: number, denom: Denominatio
   pen.fillStyle = denom.color;
   pen.fillRect(0, 0, w, h);
   pen.fillStyle = denom.spot;
-  const half = (TAU / 6) * 0.2;
+  const spots = chipStripes(denom);
+  const half = (TAU / spots) * 0.2;
   const split = Math.max(0.6, w * 0.004);
-  for (let i = 0; i < 6; i++) {
+  for (let i = 0; i < spots; i++) {
     // The face's spot i sits at this angle (y down, as atan2 reads the face).
-    let a = (i / 6) * TAU - Math.PI / 2;
+    let a = (i / spots) * TAU - Math.PI / 2;
     if (a > Math.PI) a -= TAU;
     const u = (a / TAU + 0.5) * w;
     const width = (half * 2 / TAU) * w;
@@ -153,7 +158,7 @@ export function paintChipEdge(pen: Pen, w: number, h: number, denom: Denominatio
 
 /** A chip's edge strip, painted once per denomination and size. */
 export function chipEdgeLook(board: Board, denom: Denomination, diameter: number): Region {
-  const key = `chip-edge:${denom.value}:${denom.color}:${denom.spot}:${diameter}`;
+  const key = `chip-edge:${denom.value}:${denom.color}:${denom.spot}:${chipStripes(denom)}:${diameter}`;
   // Round the whole chip, and tall enough that the spots' sides stay crisp.
   const w = Math.ceil(Math.PI * diameter);
   return PieceArt.of(board).region(key, w, 12, (pen) => paintChipEdge(pen, w, 12, denom));

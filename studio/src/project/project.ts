@@ -10,6 +10,7 @@ import { type DeckCard, type ExtraDoc, type FaceDoc, type RankDoc, type SuitDoc,
 import { type TutorialDoc, readTutorial } from './tutorial.js';
 import type { ObjectKind } from './hooks.js';
 import { DEFAULT_STYLE, type UiTheme, feltTheme, readTheme } from './ui-theme.js';
+import { type ChipsDoc, chipProblems, newChips, readChips } from './chips.js';
 import { type ParticleDoc, particleProblems, readParticle } from './particles.js';
 import { type StatDoc, readStat, statProblems } from './stats.js';
 
@@ -485,6 +486,8 @@ export interface ProjectDoc {
   particles: ParticleDoc[];
   /** Its statistics: numbers declared over the events every game records - stats.flips, allTime.wins. */
   stats: StatDoc[];
+  /** Its chips: the set, how they look, fly, land and fall (the Chip Editor). */
+  chips: ChipsDoc;
 }
 
 /**
@@ -735,7 +738,7 @@ export function newScene(name: string, board: BoardDoc): SceneDoc {
 export function newProject(name: string, board: BoardDoc = BOARD_PRESETS['portrait']): ProjectDoc {
   const scene = newScene('Table', board);
   const now = Date.now();
-  return { format: PROJECT_FORMAT, id: newId('p'), name, created: now, updated: now, start: scene.id, scenes: [scene], pages: [], startPage: '', flow: {}, build: newBuild(name), theme: feltTheme(), options: [], particles: [], stats: [] };
+  return { format: PROJECT_FORMAT, id: newId('p'), name, created: now, updated: now, start: scene.id, scenes: [scene], pages: [], startPage: '', flow: {}, build: newBuild(name), theme: feltTheme(), options: [], particles: [], stats: [], chips: newChips() };
 }
 
 /** The ids each zone's piles go by at runtime: `column-0` ... for a repeated zone. */
@@ -937,6 +940,7 @@ export function readProject(raw: unknown): ProjectDoc {
       return { id: str(x['id'], newId('o')), name: str(x['name'], 'option'), title: str(x['title'], ''), choices, initial: str(x['initial'], choices[0]?.value ?? '') };
     }),
     particles: list(o['particles']).map((x) => readParticle(x, newId('fx'))),
+    chips: readChips(o['chips']),
     stats: list(o['stats']).map((x) => readStat(x, newId('st'))),
     flow: Object.fromEntries(Object.entries((o['flow'] && typeof o['flow'] === 'object' ? o['flow'] : {}) as Record<string, Record<string, unknown>>)
       .filter(([, at]) => at && typeof at === 'object').map(([id, at]) => [id, { x: num(at['x'], 0), y: num(at['y'], 0) }])),
@@ -988,6 +992,7 @@ export function projectProblems(project: ProjectDoc): string[] {
     if (!values.includes(opt.initial)) out.push(`${label}: what it starts as is not one of its choices.`);
   }
   out.push(...particleProblems(project.particles));
+  out.push(...chipProblems(project.chips));
   out.push(...statProblems(project.stats));
   for (const st of project.stats) if (RESERVED_NAMES.has(st.name)) out.push(`The statistic "${st.name}": its name is one the script API uses.`);
   const actionProblem = (where: string, w: WidgetDoc) => {

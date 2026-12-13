@@ -876,6 +876,28 @@ await sleep(1500);
 await shot('11f-deck-editor');
 for (let k = 0; k < 2; k++) await evaluate(`__editor.store.undo()`);
 check(await until(`${deckType}?.includes('52 cards') && !Object.keys(__editor.store.scene().decks[0].faces).length`, 2000), 'undo takes both back');
+
+// The Chip Editor: the project's chips on a table to play on - dropped, knocked over, restyled, undone.
+await evaluate(`__editor.store.setDoc('chips')`);
+check(await until(`!!window.__chipEditor?.board && document.querySelectorAll('app-chip-editor .row').length === 7`, 8000),
+  'the Chips tab shows the casino set, seven denominations, and a table of them');
+const ce = '__chipEditor';
+await clickText('Drop Ten', 'app-chip-editor .play button');
+check(await until(`${ce}.bet.count === 10 && !${ce}.motion().busy && ${ce}.bet.chips.every((c) => c.lying && !c.loose)`, 10000),
+  'Drop Ten: ten chips land in the bet, one on another, and lie still');
+await clickText('Knock Over', 'app-chip-editor .play button');
+check(await until(`${ce}.motion().busy`, 2000), 'Knock Over: the tallest stack moves under the physics');
+check(await until(`!${ce}.motion().busy && ${ce}.rack.some((s) => s.spilled)`, 15000), 'and comes to rest spilled across the felt');
+await evaluate(`(() => { const s = document.querySelector('#ce-view'); s.value = '30'; s.dispatchEvent(new Event('input', { bubbles: true })); s.dispatchEvent(new Event('change', { bubbles: true })); })()`);
+check(await until(`__editor.store.project().chips.view === 30 && ${ce}.board.services.get('chip-view').elevation === 30`, 2000),
+  'the view angle is the project\'s, and the table is seen at it at once');
+await evaluate(`(() => { const s = document.querySelector('#ce-preset'); s.value = 'neon'; s.dispatchEvent(new Event('change', { bubbles: true })); })()`);
+check(await until(`document.querySelectorAll('app-chip-editor .row').length === 4 && ${ce}.rack.length === 4`, 4000),
+  'a preset set replaces the denominations, and the table is rebuilt with them');
+await sleep(800);
+await shot('11g-chip-editor');
+for (let k = 0; k < 2; k++) await evaluate(`__editor.store.undo()`);
+check(await until(`__editor.store.project().chips.denominations.length === 7 && __editor.store.project().chips.view === 50`, 3000), 'undo takes both back');
 await evaluate(`__editor.store.setDoc('viewport')`);
 
 // Object scripts: the computer's brain is its seat's own script.

@@ -21,6 +21,10 @@ export interface Denomination {
   ink?: string;
   /** What is printed, if not the value (`1K` for 1000 and so on). */
   label?: string;
+  /** Spots round the edge, carried down its side. Default 6. */
+  stripes?: number;
+  /** The middle the value is printed on. Default cream. */
+  inlay?: string;
 }
 
 /**

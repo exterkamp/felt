@@ -28,6 +28,8 @@ export interface StackHost {
   readonly board: Board;
   readonly set: ChipSet;
   readonly diameter: number;
+  /** Of a chip, board units. Default the diameter's CHIP_THICKNESS. */
+  readonly thickness?: number;
   /** A chip of this value, on the board, not in any stack. */
   chip(value: number, at?: { x: number; y: number }): Chip;
 }
@@ -121,6 +123,8 @@ export class Chip extends Piece {
   }
 }
 
+const hostThickness = (host: StackHost, d: number) => host.thickness ?? d * CHIP_THICKNESS;
+
 /** A chip's thickness, of its diameter: a casino chip is 3.3mm by 39mm. */
 export const CHIP_THICKNESS = 0.085;
 
@@ -162,7 +166,7 @@ export class ChipStack {
       diameter: host.diameter,
       perColumn: options.perColumn,
       messy: options.messy,
-      thickness: options.thickness ?? host.diameter * CHIP_THICKNESS,
+      thickness: options.thickness ?? host.thickness ?? host.diameter * CHIP_THICKNESS,
       seed: options.seed ?? seedOf(options.id),
     };
     for (const value of options.chips ?? []) this.adopt(host.chip(value));
@@ -257,7 +261,7 @@ export class ChipStack {
     const r = d / 2 + slack;
     const per = this.layoutOptions.perColumn ?? 20;
     const columns = Math.max(1, Math.ceil(this.chips.length / per));
-    const thickness = this.layoutOptions.thickness ?? d * CHIP_THICKNESS;
+    const thickness = this.layoutOptions.thickness ?? hostThickness(this.host, d);
     const height = riseOf(Math.min(this.chips.length, per) * thickness, chipViewOf(this.host.board).elevation);
     const right = (columns - 1) * d * 1.12;
     return at.x >= this._x - r && at.x <= this._x + right + r && at.y >= this._y - height - r && at.y <= this._y + r;

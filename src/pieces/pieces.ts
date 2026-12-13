@@ -8,7 +8,7 @@ import type { Node } from '../scene/node.js';
 import { seeded } from '../core/shuffle.js';
 import { ChipSet, type Payment, exactChips, makeChange } from './chips.js';
 import { ChipMotion } from './chip-motion.js';
-import { Chip, ChipStack, type ChipStackOptions, PIECE_FLYING_DEPTH, type StackHost, seedOf } from './chip-stack.js';
+import { CHIP_THICKNESS, Chip, ChipStack, type ChipStackOptions, PIECE_FLYING_DEPTH, type StackHost, seedOf } from './chip-stack.js';
 import { rollDice } from './dice.js';
 import { Die, type DieOptions } from './die.js';
 import type { PegState } from './pegging.js';
@@ -32,6 +32,10 @@ export interface PiecesOptions {
   set?: ChipSet;
   /** Of a chip, board units. Default 40. */
   diameter?: number;
+  /** Of a chip, as a share of its diameter. Default 0.085, a casino chip's. */
+  thickness?: number;
+  /** How a chip lands at the end of a move: dropped from `drop` units over its place, rocking by `wobble` (0 none, 1 the default rock). */
+  landing?: { drop?: number; wobble?: number };
 }
 
 /** How chips get from one stack to another. */
@@ -100,6 +104,10 @@ export interface PiecesDragOptions {
 export class Pieces implements StackHost {
   readonly set: ChipSet;
   readonly diameter: number;
+  /** Of a chip, board units. */
+  readonly thickness: number;
+  /** How a chip lands: change these and the next landing goes by them. */
+  readonly landing: { drop: number; wobble: number };
   private readonly stackList: ChipStack[] = [];
   private readonly tokenList: Token[] = [];
   private readonly diceList: Die[] = [];
@@ -116,6 +124,8 @@ export class Pieces implements StackHost {
   constructor(readonly board: Board, options: PiecesOptions = {}) {
     this.set = options.set ?? new ChipSet();
     this.diameter = options.diameter ?? 40;
+    this.thickness = this.diameter * (options.thickness ?? CHIP_THICKNESS);
+    this.landing = { drop: options.landing?.drop ?? DROP, wobble: options.landing?.wobble ?? 1 };
     board.once('destroy', () => this.dragOff?.());
   }
 
@@ -123,7 +133,7 @@ export class Pieces implements StackHost {
 
   /** A chip of this value, on the board, not in any stack. */
   chip(value: number, at?: { x: number; y: number }): Chip {
-    const chip = new Chip(this.board, value, this.set, this.diameter);
+    const chip = new Chip(this.board, value, this.set, this.diameter, this.thickness);
     chip.draggable = this.handling;
     if (at) chip.setPosition(at.x, at.y);
     return chip;
@@ -248,7 +258,7 @@ export class Pieces implements StackHost {
     const r = seeded(seedOf(`${to.id}:${at}:${flight}`));
     return motion.land(to, chip, under, {
       vx, vy, vz: -60,
-      wx: (r() - 0.5) * 6, wy: (r() - 0.5) * 6, wz: (r() - 0.5) * 2,
+      wx: (r() - 0.5) * 6 * this.landing.wobble, wy: (r() - 0.5) * 6 * this.landing.wobble, wz: (r() - 0.5) * 2,
     }).then(() => {
       if (this.moving.get(chip) === flight) this.moving.delete(chip);
       if (chip.stack === to && !chip.isDestroyed) chip.depth = to.depthOf(to.chips.indexOf(chip));
@@ -308,7 +318,7 @@ export class Pieces implements StackHost {
       const duration = options.duration ?? Math.min(620, 260 + distance * 0.7);
       const settle = options.settle ?? true;
       // Up and over to just above its place, then let fall onto the chips under it.
-      this.rise(chip, place.z + (settle ? DROP : 0), duration, i * stagger);
+      this.rise(chip, place.z + (settle ? this.landing.drop : 0), duration, i * stagger);
       return throwCard(this.board, chip, place, {
         duration,
         delay: i * stagger,

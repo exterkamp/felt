@@ -48,6 +48,7 @@
     <button mat-menu-item type="button" (click)="store.setDoc('stats')">Statistics</button>
     <button mat-menu-item type="button" (click)="store.setDoc('tutorials')">Tutorials</button>
     <button mat-menu-item type="button" (click)="store.openDeckEditor()">Deck Editor</button>
+    <button mat-menu-item type="button" (click)="store.setDoc('chips')">Chip Editor</button>
     <button mat-menu-item type="button" (click)="showTab('world')">World Settings</button>
   </mat-menu>
 
@@ -124,6 +125,8 @@
           <span class="material-symbols-outlined" aria-hidden="true">school</span>Tutorials</button>
         <button class="tab" type="button" role="tab" [class.active]="active === 'decks'" [attr.aria-selected]="active === 'decks'" (click)="store.openDeckEditor(store.deckEdit())">
           <span class="material-symbols-outlined" aria-hidden="true">style</span>Decks</button>
+        <button class="tab" type="button" role="tab" [class.active]="active === 'chips'" [attr.aria-selected]="active === 'chips'" (click)="store.setDoc('chips')">
+          <span class="material-symbols-outlined" aria-hidden="true">toll</span>Chips</button>
         <button class="tab" type="button" role="tab" [class.active]="active === 'script'" [attr.aria-selected]="active === 'script'" (click)="store.setDoc('script')">
           <span class="material-symbols-outlined" aria-hidden="true">code</span>Scene Script
           @if (problemParts().has('script')) { <span class="dot" title="This script has problems"></span> }
@@ -151,6 +154,7 @@
         @else if (active === 'particles') { <app-particles-panel class="fill" /> }
         @else if (active === 'stats') { <app-stats-panel class="fill" /> }
         @else if (active === 'decks') { <app-deck-editor class="fill" /> }
+        @else if (active === 'chips') { <app-chip-editor class="fill" /> }
         @else if (active === 'tutorials') { <app-tutorial-panel class="fill" (play)="playTutorial($event)" (capture)="captureTable($event)" /> }
         @else if (active !== 'viewport') { <app-script-panel class="fill" [target]="active" /> }
       </div>

@@ -464,6 +464,29 @@ off the stock and put back on top, in turn order), then has you play a round
 for real: Flip, a ×2, a Shield, West's bust, the Shield saving yours, a Lock
 you aim at East, and Stay.
 
+## Chips
+
+A project has one chip set, declared in `project.chips` and edited in the
+**Chips** tab (Window › Chip Editor):
+
+- **The set**: every denomination's worth, what is printed on it, its body,
+  edge-spot, middle and word colours, and how many spots run round its edge.
+  Start from Casino, Clay or Neon, or build one. Two chips worth the same, or
+  one worth nothing, is a problem the log names.
+- **Look**: a chip's size and thickness, and the angle chips are seen from.
+  The table is drawn from straight above; chips alone are solids seen at this
+  angle, so stacks stand up the screen.
+- **Motion**: how long a chip flies, how high it arcs, the stagger between
+  chips, and the drop and rock it lands with.
+- **Physics**: gravity, bounce and friction on the felt and chip on chip, and
+  how hard a knock is. A stack comes apart past friction's angle.
+
+In the middle is a live table drawn with exactly these chips: a stack of
+each, a bank, a bet circle and a pot. Drop, Drop Ten, Toss, Bet to Pot, Pay
+Out, Nudge, Knock Over and Square Up try each move, and every chip can be
+dragged (the ones on it come too), flicked, or flicked hard to be tossed.
+Changing the set rebuilds the table; everything else is felt on the next move.
+
 ## Tutorials
 
 A scene's **Tutorials** tab holds walkthroughs that teach the rules one step

@@ -3,6 +3,7 @@ import {
   type DeckDoc, EMPTY_SCENE, type LabelDoc, PROJECT_FORMAT, type PageDoc, type ProjectDoc, type SceneDoc, type WidgetDoc, type ZoneDoc, newDeck, newId, newLabel, newZone,
   styleKindOf, type OptionDoc,
 } from './project.js';
+import { newChips } from './chips.js';
 import { type ExtraDoc, type FaceDoc, type RankDoc, faceKey, newFace } from './deck.js';
 import { PARTICLE_PRESETS, particleFrom } from './particles.js';
 import type { StatDoc } from './stats.js';
@@ -289,7 +290,7 @@ export function klondike(): ProjectDoc {
     tutorials: [lesson],
     script: KLONDIKE_SCRIPT,
   };
-  return { format: PROJECT_FORMAT, id: newId('p'), name: 'Klondike', created: now, updated: now, start: scene.id, scenes: [scene],
+  return { format: PROJECT_FORMAT, chips: newChips(), id: newId('p'), name: 'Klondike', created: now, updated: now, start: scene.id, scenes: [scene],
     pages: [mainMenu, rules, settings, records, paused, won], startPage: mainMenu.id, flow: {}, build: newBuild('Klondike'), theme: feltTheme(),
     options: [draw, hand],
     stats: kStats,
@@ -583,7 +584,7 @@ export function crazyEights(): ProjectDoc {
     { id: newId('st'), name: 'reverses', title: 'Reverses', event: 'record:reverse', measure: 'count' as const, field: '', where: { field: '', value: '' } },
     { id: newId('st'), name: 'rounds', title: 'Rounds', event: 'round', measure: 'max' as const, field: 'round', where: { field: '', value: '' } },
   ];
-  return { format: PROJECT_FORMAT, id: newId('p'), name: 'Crazy Eights', created: now, updated: now, start: scene.id, scenes: [scene], pages: [], startPage: '', flow: {}, build: newBuild('Crazy Eights'), theme: feltTheme(), options: [], particles: [], stats };
+  return { format: PROJECT_FORMAT, chips: newChips(), id: newId('p'), name: 'Crazy Eights', created: now, updated: now, start: scene.id, scenes: [scene], pages: [], startPage: '', flow: {}, build: newBuild('Crazy Eights'), theme: feltTheme(), options: [], particles: [], stats };
 }
 
 const BLACKJACK_SCRIPT = `// Blackjack against the dealer, from a six-pack shoe: three red-backed
@@ -742,7 +743,7 @@ export function blackjack(): ProjectDoc {
     tutorials: [],
     script: BLACKJACK_SCRIPT,
   };
-  return { format: PROJECT_FORMAT, id: newId('p'), name: 'Blackjack', created: now, updated: now, start: scene.id, scenes: [scene], pages: [], startPage: '', flow: {}, build: newBuild('Blackjack'), theme: feltTheme(), options: [], stats: [],
+  return { format: PROJECT_FORMAT, chips: newChips(), id: newId('p'), name: 'Blackjack', created: now, updated: now, start: scene.id, scenes: [scene], pages: [], startPage: '', flow: {}, build: newBuild('Blackjack'), theme: feltTheme(), options: [], stats: [],
     particles: [particleFrom(PARTICLE_PRESETS.find((p) => p.name === 'coins')!, [], newId('fx'))] };
 }
 
@@ -1034,7 +1035,7 @@ export function goFish(): ProjectDoc {
     script: FISH_SCRIPT,
   };
   return {
-    format: PROJECT_FORMAT, id: newId('p'), name: 'Go Fish', created: now, updated: now, start: scene.id, scenes: [scene], pages: [], startPage: '',
+    format: PROJECT_FORMAT, chips: newChips(), id: newId('p'), name: 'Go Fish', created: now, updated: now, start: scene.id, scenes: [scene], pages: [], startPage: '',
     flow: {}, build: newBuild('Go Fish'), theme: feltTheme(), options: [], stats,
     particles: [particleFrom(PARTICLE_PRESETS.find((p) => p.name === 'sparkle')!, [], newId('fx')),
       particleFrom(PARTICLE_PRESETS.find((p) => p.name === 'confetti')!, [], newId('fx'))],
@@ -1450,7 +1451,7 @@ export function prism(): ProjectDoc {
     stat('caught', 'Forgot to call', 'record:caught', 'count'),
     stat('called', 'Last cards called', 'record:called', 'count'),
   ];
-  return { format: PROJECT_FORMAT, id: newId('p'), name: 'Prism', created: now, updated: now, start: scene.id, scenes: [scene], pages: [], startPage: '', flow: {}, build: newBuild('Prism'), theme: feltTheme(), options: [], particles: [], stats };
+  return { format: PROJECT_FORMAT, chips: newChips(), id: newId('p'), name: 'Prism', created: now, updated: now, start: scene.id, scenes: [scene], pages: [], startPage: '', flow: {}, build: newBuild('Prism'), theme: feltTheme(), options: [], particles: [], stats };
 }
 // #endregion
 
@@ -1873,7 +1874,7 @@ export function hotStreak(): ProjectDoc {
     stat('streaks', 'Hot streaks', 'record:streak', 'count'),
     stat('rounds', 'Rounds', 'record:round', 'count'),
   ];
-  return { format: PROJECT_FORMAT, id: newId('p'), name: 'Hot Streak', created: now, updated: now, start: scene.id, scenes: [scene], pages: [], startPage: '', flow: {}, build: newBuild('Hot Streak'), theme: feltTheme(), options: [], particles: [], stats };
+  return { format: PROJECT_FORMAT, chips: newChips(), id: newId('p'), name: 'Hot Streak', created: now, updated: now, start: scene.id, scenes: [scene], pages: [], startPage: '', flow: {}, build: newBuild('Hot Streak'), theme: feltTheme(), options: [], particles: [], stats };
 }
 // #endregion
 
