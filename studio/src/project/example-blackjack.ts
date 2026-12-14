@@ -458,7 +458,7 @@ async function round(t) {
         worth('ins' + i) ? pay('ins' + i, worth('ins' + i) * 2) : null,
         side(i, 'ladies', luckyLadies(a, b, true)),
         side(i, 'buster', null),
-        h.outcome === 'Lose' ? chips.move(h.bet, 'rack') : null,
+        h.outcome === 'Lose' ? toHouse(h.bet) : null,
       ]);
     })));
     for (const i of playing) showHands(i);
@@ -466,7 +466,7 @@ async function round(t) {
     return;
   }
   if (valueOf(up) >= 10 || up.rank === 1) say('No dealer blackjack.');
-  await on(t, Promise.all(playing.map((i) => (worth('ins' + i) ? chips.move('ins' + i, 'rack') : null))));
+  await on(t, Promise.all(playing.map((i) => (worth('ins' + i) ? toHouse('ins' + i) : null))));
   await on(t, Promise.all(playing.map((i) => {
     const [a, b] = cardsIn(hands[i][0]);
     return side(i, 'ladies', luckyLadies(a, b, false));
@@ -537,6 +537,11 @@ function tidyBets() {
   return Promise.all(back).then(tally);
 }
 
+/** What the house takes goes into its rack - set in squarely, as a dealer racks chips: a tall column never topples. */
+function toHouse(name) {
+  return chips.move(name, 'rack', undefined, { settle: false });
+}
+
 /** The house's rack never runs dry: filled up when a payout would empty it. */
 function pay(to, amount) {
   if (amount <= 0) return Promise.resolve();
@@ -550,7 +555,7 @@ function side(i, spot, won) {
   const amount = worth(name);
   if (!amount) return Promise.resolve();
   const at = AT.seats[i][spot];
-  if (!won) return chips.move(name, 'rack');
+  if (!won) return toHouse(name);
   float('+' + amount * won.pays, at, 'gain');
   if (i === HUMAN) {
     say(won.name + ' - ' + SPOT_NAME[spot] + ' pays ' + won.pays + ' to 1.');
@@ -653,11 +658,11 @@ async function settle(t, playing) {
       if (h.natural) continue;
       const total = handTotal(cardsIn(h.zone)).total;
       const bet = worth(h.bet);
-      if (h.surrendered) { h.outcome = 'Surrender'; moves.push(chips.pay(h.bet, 'rack', Math.floor(bet / 2))); }
-      else if (total > 21) { h.outcome = 'Bust'; moves.push(chips.move(h.bet, 'rack')); }
+      if (h.surrendered) { h.outcome = 'Surrender'; moves.push(chips.pay(h.bet, 'rack', Math.floor(bet / 2), { settle: false })); }
+      else if (total > 21) { h.outcome = 'Bust'; moves.push(toHouse(h.bet)); }
       else if (busted || total > d) { h.outcome = 'Win'; moves.push(pay(h.bet, bet)); }
       else if (total === d) h.outcome = 'Push';
-      else { h.outcome = 'Lose'; moves.push(chips.move(h.bet, 'rack')); }
+      else { h.outcome = 'Lose'; moves.push(toHouse(h.bet)); }
     }
     return Promise.all(moves);
   })));

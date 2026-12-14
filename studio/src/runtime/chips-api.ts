@@ -34,6 +34,12 @@ export interface StackSpec {
   perColumn?: number;
 }
 
+export interface MoveOptions {
+  /** False: set squarely in place, no fall under the physics. Default true. */
+  settle?: boolean;
+}
+const settleOf = (o: MoveOptions) => (o && o.settle === false ? { settle: false } : {});
+
 export interface AnimateOptions { mirror?: boolean; speed?: number; delay?: number }
 export interface FidgetOptions { gap?: [number, number]; mirror?: boolean; speed?: [number, number] }
 
@@ -135,21 +141,25 @@ export function chipsApi(board: Board, docs: { chips?: ChipsDoc; animations?: re
     get: (name: string) => named.get(name),
     /** Every named stack. */
     get stacks(): Record<string, ChipStack> { return Object.fromEntries(named); },
-    /** The top `count` chips of a stack (all of them, by default) moved onto another. */
-    move(from: unknown, to: unknown, count?: number): Promise<void> {
+    /**
+     * The top `count` chips of a stack (all of them, by default) moved onto another. `{ settle: false }`
+     * sets each squarely in its place - a dealer racking chips - instead of letting it fall the last little
+     * way under the physics, which a tall stack can topple from.
+     */
+    move(from: unknown, to: unknown, count?: number, options: MoveOptions = {}): Promise<void> {
       if (over) return never();
       const a = stackOf(from, 'chips.move'), b = stackOf(to, 'chips.move');
       if (!a || !b || a.empty) return Promise.resolve();
-      return piecesNow().move(count === undefined ? a : a.chips.slice(-count).reverse(), b, moveOptions());
+      return piecesNow().move(count === undefined ? a : a.chips.slice(-count).reverse(), b, { ...moveOptions(), ...settleOf(options) });
     },
     /** An amount paid from one stack to another, making change as it must. */
-    pay(from: unknown, to: unknown, amount: number): Promise<void> {
+    pay(from: unknown, to: unknown, amount: number, options: MoveOptions = {}): Promise<void> {
       if (over) return never();
       const a = stackOf(from, 'chips.pay'), b = stackOf(to, 'chips.pay');
       if (!a || !b) return Promise.resolve();
       if (!Number.isInteger(amount) || amount <= 0) { log('error', `chips.pay: ${amount} is not a whole amount to pay.`); return Promise.resolve(); }
       if (amount > a.value) { log('error', `chips.pay: "${a.id}" holds ${a.value}, not ${amount}.`); return Promise.resolve(); }
-      return piecesNow().pay(a, b, amount, moveOptions()).then(() => undefined);
+      return piecesNow().pay(a, b, amount, { ...moveOptions(), ...settleOf(options) }).then(() => undefined);
     },
     /** A stack knocked over, towards a point; force 1 sends it over. */
     knock(stack: unknown, towards: { x: number; y: number }, force = 1): Promise<void> {
