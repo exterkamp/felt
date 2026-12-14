@@ -1325,7 +1325,7 @@ await sleep(2500);
 await shot('14-blackjack-deck');
 // The layout: the felt's designs and the screen over it.
 await evaluate(`window.hudButton = (text) => [...document.querySelectorAll('.felt-hud__button')].find((b) => b.textContent.trim() === text)`);
-check(await until(`document.querySelectorAll('.felt-hud.edit .felt-hud__w').length === 19`, 3000), 'the editor shows the screen\'s nineteen widgets over the viewport');
+check(await until(`document.querySelectorAll('.felt-hud.edit .felt-hud__w').length === 18`, 3000), 'the editor shows the screen\'s eighteen widgets over the viewport');
 check(await evaluate(`parseFloat(getComputedStyle(document.querySelector('app-scene-viewport .stage')).paddingTop) > 20`), 'laid out around the table: the stage keeps room for the top row');
 check(await evaluate(`__editor.store.scene().labels.filter((l) => l.kind === 'text' && l.arc).length === 2`), 'the rules are printed round the table in curves');
 await evaluate(`document.querySelector('.felt-hud__stat').click()`);
@@ -1363,7 +1363,23 @@ const tapTable = async (bx, by) => {
   await mouse('mouseReleased', at.x, at.y);
 };
 const bjShown = (text) => `!!hudButton(${JSON.stringify(text)}) && !!hudButton(${JSON.stringify(text)}).offsetParent && !hudButton(${JSON.stringify(text)}).disabled`;
+/** A button that can be pressed now - on the screen or a page open over it - by its words. */
+const pressable = (text) => `[...document.querySelectorAll('.felt-hud__button')].find((b) => b.textContent.trim() === ${JSON.stringify(text)} && b.offsetParent && !b.disabled)`;
+const press = async (text, ms = 8000) => { await until(`!!${pressable(text)}`, ms); return evaluate(`(() => { const b = ${pressable(text)}; if (!b) return false; b.click(); return true; })()`); };
 const bjWorth = (name) => `(${bg}.chips.get(${JSON.stringify(name)})?.value ?? 0)`;
+// It opens on its main menu: nothing dealt, your stake under the buttons.
+check(await until(`!!${pressable('Play')} && [...document.querySelectorAll('.felt-page')].some((p) => !p.hidden && /Your stake: 1000/.test(p.textContent))`, 15000),
+  'it opens on its main menu - Play, How to Play, Paytables, Options, Your Record - and your stake: 1000');
+await shot('15-blackjack-menu');
+// Options: hints on - basic strategy says what it would do.
+await press('Options');
+check(await until(`[...document.querySelectorAll('.felt-page')].some((p) => !p.hidden && /Low stakes/.test(p.textContent) && /Four at the table/.test(p.textContent))`, 5000),
+  'Options: the table\'s limits, who sits with you, the pace, hints, table talk, chip tricks');
+await press('Basic strategy says');
+await sleep(300);
+await shot('15a-blackjack-options');
+await press('Done');
+await press('Play');
 check(await until(`${bjShown('Deal')} && ${bjWorth('main0')} > 0 && ${bjWorth('main4')} > 0`, 60000),
   'the computers bet first - chips from their banks onto their spots - and then it is yours to bet: Deal');
 check(await evaluate(`${bg}.zones.shoe.size === 312 && ${bjWorth('bank2')} === 1000 && ${bjWorth('rack')} > 5000`), 'a six-pack shoe, a bank of 1000 in chips, the house\'s rack');
@@ -1400,6 +1416,7 @@ check(await evaluate(`${bjWorth('pairs2')} === 35`), 'and Perfect Pairs has paid
 await shot('16-blackjack-insurance');
 await evaluate(`hudButton('No thanks').click()`);
 check(await until(`${bjShown('Split')} && ${bjShown('Hit')}`, 90000), 'no dealer blackjack, the computers to your right play, and your pair can split');
+check(await evaluate(`/The book says: split/.test(document.querySelector('output.status')?.textContent ?? '')`), 'and with hints on, the status line says what basic strategy would do: split');
 await evaluate(`hudButton('Split').click()`);
 check(await until(`${bg}.zones.hand2[1].size === 1 && ${bg}.zones.hand2[0].size === 2 && ${bjWorth('split2_1')} === 30 && ${bjShown('Stand')}`, 15000),
   'split: the second eight moved to a hand of its own, its own bet beside it; the first played on');
@@ -1434,12 +1451,31 @@ await shot('16c-blackjack-insured');
 const kept = await evaluate(`${bjWorth('bank2')}`);
 await evaluate(`__editor.viewport().session().newGame()`);
 check(await until(`${bjShown('Deal')} && ${bjWorth('bank2')} === ${kept}`, 60000), `a new game starts you where you left off: the stake carries over (${kept})`);
-await evaluate(`hudButton('Records').click()`);
+await press('Menu');
+await press('Your Record');
 check(await until(`[...document.querySelectorAll('.felt-hud__statboard')].some((e) => e.offsetParent && /Hands played/.test(e.textContent) && /Won and lost/.test(e.textContent))`, 5000),
   'Records: hands played, won and lost, blackjacks, side bets - this game, and every game');
 await sleep(500);
 await shot('16d-blackjack-records');
-await evaluate(`hudButton('Back to the table').click()`);
+await press('Back to the table');
+await press('Back to the Table');
+// Start fresh, from the menu: a new deal, the stake 1000 again - and the record kept.
+await press('Menu');
+await press('Start Fresh…');
+await press('Start Fresh');
+check(await until(`${bjShown('Deal')} && ${bjWorth('bank2')} === 1000 && ${bg}.state.hand === 1`, 60000), 'Start Fresh: dealt anew, with a stake of 1000 again');
+// High rollers: the chip buttons go up with the limits.
+await press('Menu');
+await press('Options');
+await press('High rollers · 25 to 2500');
+await press('Done');
+await press('Back to the Table');
+check(await until(`!!${pressable('+25')} && !!${pressable('+100')} && !!${pressable('+500')}`, 20000), 'High rollers: the chip buttons are +25, +100 and +500 at once, between hands');
+await press('Menu');
+await press('Options');
+await press('Low stakes · 5 to 500');
+await press('Done');
+await press('Back to the Table');
 check(await evaluate(`__editor.store.lines().every((l) => l.level !== 'error')`), 'no script errors');
 await clickText('Stop', '.toolbar button');
 

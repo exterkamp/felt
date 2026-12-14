@@ -2,7 +2,7 @@ import { CLIP_PRESETS, type ClipDoc, clipFromPreset } from './animations.js';
 import { newChips } from './chips.js';
 import { PARTICLE_PRESETS, particleFrom } from './particles.js';
 import {
-  EMPTY_SCENE, type LabelDoc, PROJECT_FORMAT, type PageDoc, type ProjectDoc, type SceneDoc, type WidgetDoc, type ZoneDoc,
+  EMPTY_SCENE, type LabelDoc, type OptionDoc, PROJECT_FORMAT, type PageDoc, type ProjectDoc, type SceneDoc, type WidgetDoc, type ZoneDoc,
   newBuild, newDeck, newId, newLabel, newZone,
 } from './project.js';
 import { type StatDoc } from './stats.js';
@@ -209,13 +209,43 @@ const LINES = {
 };
 /** Where a stake starts: this, and everything won and lost in every game before - kept by the statistics. */
 const START = 1000;
+/** Your stake as the games kept have it: 1000, every hand won and lost, every buy-in, every fresh start. */
+const stakeNow = () => START + (allTime.net ?? 0) + (allTime.boughtIn ?? 0) + (allTime.adjusted ?? 0);
+
+/** Start fresh: your stake back to 1000 from the next deal - your record kept (the menu's Start Fresh). */
+function startFresh() {
+  record('adjust', { amount: START - stakeNow() });
+}
 /** The dealer's left first: the seat at the right of the screen. */
 const ORDER = [4, 3, 2, 1, 0];
 const SIDES = ['pairs', 'plus3', 'ladies', 'buster'];
 const SPOT_NAME = { main: 'your main bet', pairs: 'Perfect Pairs', plus3: '21+3', ladies: 'Lucky Ladies', buster: 'Buster' };
-const MIN_BET = 5;
-const MAX_BET = 500;
-const MAX_SIDE = 100;
+/** The table's limits, from the player's options (the Options page): read at each round's bets. */
+const LIMITS = {
+  low: { min: 5, max: 500, side: 100, chips: [5, 25, 100], bank: 1 },
+  high: { min: 25, max: 2500, side: 500, chips: [25, 100, 500], bank: 5 },
+};
+let MIN_BET = 5;
+let MAX_BET = 500;
+let MAX_SIDE = 100;
+let CHIP_BUTTONS = [5, 25, 100];
+/** Who sits with you, from the options - read as a game starts. */
+const COMPANY = { full: [0, 1, 3, 4], two: [1, 3], none: [] };
+let seated = new Set([0, 1, 2, 3, 4]);
+/** How fast the table plays: every wait and flight, times this. */
+const pace = () => ({ slow: 1.6, normal: 1, fast: 0.55 })[options.speed] ?? 1;
+const pause = (ms) => wait(Math.round(ms * pace()));
+const flight = (ms) => ({ duration: Math.round(ms * pace()) });
+
+function applyLimits() {
+  const l = LIMITS[options.limits] ?? LIMITS.low;
+  MIN_BET = l.min;
+  MAX_BET = l.max;
+  MAX_SIDE = l.side;
+  CHIP_BUTTONS = l.chips;
+  [chip5, chip25, chip100].forEach((b, k) => { b.text = '+' + l.chips[k]; });
+  SPOT_NAME.main = 'your main bet (' + MIN_BET + ' to ' + MAX_BET + ')';
+}
 const RACK = [].concat(Array(10).fill(500), Array(20).fill(100), Array(30).fill(25), Array(30).fill(5), Array(20).fill(1));
 const THEIR_BANK = [].concat(Array(2).fill(100), Array(8).fill(25), Array(20).fill(5));
 const STALE = { stale: true };
@@ -275,22 +305,26 @@ async function setup() {
   // Your stake: where you left off, in every game before. A stake gone, a fresh one, bought in.
   await allTimeLoaded();
   if (!t.live) return;
-  let stake = START + (allTime.net ?? 0) + (allTime.boughtIn ?? 0);
+  let stake = stakeNow();
   if (stake < 100) {
     record('buyin', { amount: START });
     stake += START;
   }
   chips.stack('rack', { x: AT.rack.x, y: AT.rack.y, chips: RACK, perColumn: 22, messy: 0.2 });
+  seated = new Set([HUMAN].concat(COMPANY[options.players] ?? COMPANY.full));
+  applyLimits();
+  const theirs = options.limits === 'high' ? THEIR_BANK.concat(THEIR_BANK, THEIR_BANK, THEIR_BANK, THEIR_BANK) : THEIR_BANK;
   AT.seats.forEach((s, i) => {
-    chips.stack(bankOf(i), { x: s.bank.x, y: s.bank.y, chips: i === HUMAN ? chipsFor(stake) : THEIR_BANK, perColumn: 14, messy: 0.3 });
+    names[i].text = seated.has(i) ? PLAYERS[i].name : '';
+    results[i].text = '';
+    if (!seated.has(i)) return;
+    chips.stack(bankOf(i), { x: s.bank.x, y: s.bank.y, chips: i === HUMAN ? chipsFor(stake) : theirs, perColumn: 14, messy: 0.3 });
     if (i !== HUMAN) chips.stack('toys' + i, { x: s.bank.x + 86, y: s.bank.y - 6, chips: TOYS, messy: 0.25 });
     chips.stack('main' + i, { x: s.main.x, y: s.main.y, messy: 0.15 });
     chips.stack('ins' + i, { x: s.ins.x, y: s.ins.y, messy: 0.15 });
     s.splits.forEach((at, k) => chips.stack('split' + i + '_' + (k + 1), { x: at.x, y: at.y, messy: 0.15 }));
     for (const side of SIDES) chips.stack(side + i, { x: s[side].x, y: s[side].y, messy: 0.15 });
-    names[i].text = PLAYERS[i].name;
     names[i].color = '${CREAM}';
-    results[i].text = '';
   });
   // Your chips are yours to move: your bank and your spots, set down by hand, never thrown.
   chips.drag([bankOf(HUMAN)].concat(spotsOf(HUMAN)), { throw: false });
@@ -348,7 +382,12 @@ function showPick() {
   for (const [spot, label] of Object.entries(picks)) label.color = spot === picked ? '${GOLD}' : '${FAINT}';
 }
 
-/** +5, +25, +100: a chip from your bank onto the spot picked. */
+/** The chip buttons, by place: +5, +25, +100 at the low limits, +25, +100, +500 at the high. */
+function addChipAt(k) {
+  addChip(CHIP_BUTTONS[k]);
+}
+
+/** A chip of a value from your bank onto the spot picked. */
 function addChip(value) {
   if (phase !== 'bet') return;
   const to = picked + HUMAN;
@@ -382,15 +421,16 @@ function tally() {
 /** The computer players play with a few chips while they wait for you - each their own tricks (the Animations tab). */
 function startFidgets() {
   stopFidgets();
+  if (options.tricks === 'off') return;
   for (let i = 0; i < PLAYERS.length; i++) {
-    if (i !== HUMAN) fidgets.push(fidget(chips.get('toys' + i), PLAYERS[i].tricks, { gap: [1400, 4600] }));
+    if (i !== HUMAN && seated.has(i)) fidgets.push(fidget(chips.get('toys' + i), PLAYERS[i].tricks, { gap: [1400, 4600] }));
   }
 }
 
 /** A computer player says something - now and then, once a round at most. */
 function talk(i, what, chance = 0.6) {
   const lines = LINES[PLAYERS[i].name]?.[what];
-  if (!lines || spoke.has(i) || random() > chance) return;
+  if (options.talk === 'off' || !lines || spoke.has(i) || random() > chance) return;
   spoke.add(i);
   const at = AT.seats[i].result;
   float(lines[Math.floor(random() * lines.length)], { x: at.x, y: at.y - 34 }, 'talk');
@@ -409,6 +449,7 @@ async function round(t) {
   places = PLAYERS.map(() => null);
   for (const r of results) r.text = '';
   dealerTotal.text = '';
+  applyLimits();
   await topUp(t);
   handStart = worth(bankOf(HUMAN));
   await betsByComputers(t);
@@ -426,8 +467,8 @@ async function round(t) {
 
   // Two each, the dealer's left first; the dealer's second face down.
   for (let r = 0; r < 2; r++) {
-    for (const i of ORDER) if (places[i]) await on(t, move(shoe.top, hands[i][0], { duration: 200 }));
-    await on(t, move(shoe.top, dealer, { duration: 200 }));
+    for (const i of ORDER) if (places[i]) await on(t, move(shoe.top, hands[i][0], flight(200)));
+    await on(t, move(shoe.top, dealer, flight(200)));
     if (r === 0) await on(t, flip(dealer.top, true));
   }
   for (const i of playing) showHands(i);
@@ -496,8 +537,8 @@ async function round(t) {
   showDealer();
   const anyone = playing.some((i) => places[i].hands.some((h) => !h.natural && !h.surrendered && handTotal(cardsIn(h.zone)).total <= 21) || worth('buster' + i));
   while (anyone && handTotal(cardsIn(dealer)).total < 17) {
-    await on(t, wait(320));
-    await on(t, move(shoe.top, dealer, { duration: 220 }));
+    await on(t, pause(320));
+    await on(t, move(shoe.top, dealer, flight(220)));
     await on(t, flip(dealer.top, true));
     showDealer();
   }
@@ -509,7 +550,7 @@ async function round(t) {
 async function betsByComputers(t) {
   for (const i of ORDER) {
     const p = PLAYERS[i];
-    if (p.human) continue;
+    if (p.human || !seated.has(i)) continue;
     const bank = worth(bankOf(i));
     if (bank < MIN_BET) continue;
     const swing = p.style === 'wild' ? [1, 1, 2, 3][Math.floor(random() * 4)] : random() < 0.2 ? 2 : 1;
@@ -519,7 +560,7 @@ async function betsByComputers(t) {
       const amount = p.style === 'wild' ? [5, 10, 25][Math.floor(random() * 3)] : 5;
       if (random() < (p.sides[s] ?? 0) && worth(bankOf(i)) >= amount) await on(t, chips.pay(bankOf(i), s + i, amount));
     }
-    await on(t, wait(120));
+    await on(t, pause(120));
   }
 }
 
@@ -591,7 +632,7 @@ async function playHand(t, i, k, up) {
   const h = place.hands[k];
   names[i].color = '${GOLD}';
   // A hand split off gets its second card when its turn comes.
-  if (h.zone.size < 2) { await on(t, move(shoe.top, h.zone, { duration: 200 })); showHands(i); }
+  if (h.zone.size < 2) { await on(t, move(shoe.top, h.zone, flight(200))); showHands(i); }
   if (h.done || h.splitAces) { h.done = true; return; }
   for (;;) {
     const cards = cardsIn(h.zone);
@@ -611,19 +652,20 @@ async function playHand(t, i, k, up) {
       if (can.split) enabled.push(split);
       if (can.surrender) enabled.push(surrender);
       startFidgets();
-      choice = await ask(t, 'play', enabled, (place.hands.length > 1 ? 'Hand ' + (k + 1) + ': ' : '') + total + ' against the dealer\'s ' + (up.rank === 1 ? 'ace' : valueOf(up)) + '.');
+      const hint = options.hints === 'on' ? ' The book says: ' + basicStrategy(cards, up, can) + '.' : '';
+      choice = await ask(t, 'play', enabled, (place.hands.length > 1 ? 'Hand ' + (k + 1) + ': ' : '') + total + ' against the dealer\'s ' + (up.rank === 1 ? 'ace' : valueOf(up)) + '.' + hint);
       stopFidgets();
     } else {
-      await on(t, wait(420 + random() * 520));
+      await on(t, pause(420 + random() * 520));
       choice = decide(PLAYERS[i].style, cards, up, can);
       if (choice === 'double' || choice === 'split') talk(i, choice, 0.5);
     }
     if (choice === 'stand') break;
-    if (choice === 'hit') { await on(t, move(shoe.top, h.zone, { duration: 220 })); showHands(i); continue; }
+    if (choice === 'hit') { await on(t, move(shoe.top, h.zone, flight(220))); showHands(i); continue; }
     if (choice === 'double') {
       await on(t, chips.pay(bankOf(i), h.bet, worth(h.bet)));
       h.doubled = true;
-      await on(t, move(shoe.top, h.zone, { duration: 220 }));
+      await on(t, move(shoe.top, h.zone, flight(220)));
       showHands(i);
       tally();
       break;
@@ -634,11 +676,11 @@ async function playHand(t, i, k, up) {
       const aces = cards[0].rank === 1;
       const made = { zone: hands[i][n], bet: betOf(i, n), done: false, split: true, splitAces: aces };
       await on(t, chips.pay(bankOf(i), made.bet, worth(h.bet)));
-      await on(t, move(h.zone.top, made.zone, { duration: 220 }));
+      await on(t, move(h.zone.top, made.zone, flight(220)));
       h.split = true;
       h.splitAces = aces;
       place.hands.push(made);
-      await on(t, move(shoe.top, h.zone, { duration: 220 }));
+      await on(t, move(shoe.top, h.zone, flight(220)));
       showHands(i);
       tally();
       if (aces) break;
@@ -683,10 +725,10 @@ async function settle(t, playing) {
 
 /** The round over: winnings and bets home to their banks, the cards to the tray. */
 async function endRound(t, playing) {
-  await on(t, wait(1300));
+  await on(t, pause(1300));
   await on(t, Promise.all(PLAYERS.map((_, i) => Promise.all(spotsOf(i).filter((s) => worth(s)).map((s) => chips.move(s, bankOf(i)))))));
   const cards = [].concat(...hands.map((zs) => zs.flatMap((z) => z.cards)), dealer.cards);
-  await on(t, move(cards, tray, { duration: 260 }));
+  await on(t, move(cards, tray, flight(260)));
   // The dealer racks the house's chips: made up in the fewest, every one back in its column.
   chips.colorUp('rack');
   chips.squareUp('rack');
@@ -702,11 +744,11 @@ async function endRound(t, playing) {
 /** A computer player out of chips buys in again; so do you, at nothing. */
 async function topUp(t) {
   for (let i = 0; i < PLAYERS.length; i++) {
-    if (worth(bankOf(i)) >= MIN_BET) continue;
+    if (!seated.has(i) || worth(bankOf(i)) >= MIN_BET) continue;
     chips.add(bankOf(i), { chips: [].concat(Array(2).fill(100), Array(8).fill(25), Array(20).fill(5)) });
     if (i === HUMAN) record('buyin', { amount: 500 });
     results[i].text = i === HUMAN ? 'You buy in again: 500' : PLAYERS[i].name + ' buys in again';
-    await on(t, wait(600));
+    await on(t, pause(600));
   }
   tally();
 }
@@ -716,6 +758,13 @@ async function newShoe(t) {
   say('A fresh shoe…');
   await on(t, destroy([...tray.cards, ...shoe.cards]));
   shoe.put(shuffle([...red.fresh(), ...blue.fresh()]));
+}
+
+/** An option changed on the Options page: felt at once where it can be, else from the next hand or game. */
+function onOption({ name }) {
+  if (name === 'limits') { if (phase === 'bet' || phase === 'idle') applyLimits(); say('The new limits are on from the next hand.'); }
+  if (name === 'players') say('Who sits with you changes from the next game: Menu › New Game.');
+  if (name === 'tricks') { if (options.tricks === 'off') stopFidgets(); }
 }
 
 // --- what the table says --------------------------------------------------------------------
@@ -786,7 +835,7 @@ function zones(): ZoneDoc[] {
   ];
 }
 
-function screen(paytables: string, records: string): WidgetDoc[] {
+function screen(menu: string): WidgetDoc[] {
   const w = (o: Partial<WidgetDoc> & Pick<WidgetDoc, 'name' | 'kind' | 'dock'>): WidgetDoc => ({
     id: newId('w'), text: '', value: '', style: o.kind === 'stat' ? 'stat' : o.kind === 'button' ? 'primary' : 'body', accent: '', option: '',
     stats: [], columns: 'both', onRise: '', onFall: '', action: '', script: '', ...o,
@@ -799,9 +848,8 @@ function screen(paytables: string, records: string): WidgetDoc[] {
     w({ name: 'betStat', kind: 'stat', dock: 'top-left', text: 'Bet', value: '{state.inPlay ?? 0}', accent: '#ffd166' }),
     w({ name: 'handStat', kind: 'stat', dock: 'top-right', text: 'Hand', value: '{state.hand ?? 0}', accent: '#e9dcb4' }),
     w({ name: 'shoeStat', kind: 'stat', dock: 'top-right', text: 'Shoe', value: '{shoe.size}', accent: '#9cc7ff' }),
-    w({ name: 'payButton', kind: 'button', style: 'compact', dock: 'top-right', text: 'Paytables', action: `show:${paytables}` }),
-    w({ name: 'recordsButton', kind: 'button', style: 'compact', dock: 'top-right', text: 'Records', action: `show:${records}` }),
-    button('chip5', '+5', 'addChip(5)', 'secondary'), button('chip25', '+25', 'addChip(25)', 'secondary'), button('chip100', '+100', 'addChip(100)', 'secondary'),
+    w({ name: 'menuButton', kind: 'button', style: 'compact', dock: 'top-right', text: 'Menu', action: `show:${menu}` }),
+    button('chip5', '+5', 'addChipAt(0)', 'secondary'), button('chip25', '+25', 'addChipAt(1)', 'secondary'), button('chip100', '+100', 'addChipAt(2)', 'secondary'),
     button('clearBets', 'Clear', 'clearAll()', 'secondary'), button('rebet', 'Rebet', 'betAgain()', 'secondary'), button('deal', 'Deal', "press('deal')"),
     button('hit', 'Hit', "press('hit')"), button('stand', 'Stand', "press('stand')"), button('double', 'Double', "press('double')", 'secondary'),
     button('split', 'Split', "press('split')", 'secondary'), button('surrender', 'Surrender', "press('surrender')", 'secondary'),
@@ -841,6 +889,7 @@ function blackjackStats(): StatDoc[] {
     stat('sidePaid', 'Won on side bets', 'record:side', 'sum', 'won'),
     stat('net', 'Won and lost', 'record:hand', 'sum', 'net'),
     stat('boughtIn', 'Bought in', 'record:buyin', 'sum', 'amount'),
+    stat('adjusted', 'Started fresh', 'record:adjust', 'sum', 'amount'),
   ];
 }
 
@@ -859,20 +908,92 @@ function recordsPage(stats: StatDoc[]): PageDoc {
   };
 }
 
+/** The player's options, kept on their device: the table's limits, who sits with you, the pace, and the table's manners. */
+function blackjackOptions(): OptionDoc[] {
+  const option = (name: string, title: string, initial: string, choices: [string, string][]): OptionDoc =>
+    ({ id: newId('o'), name, title, initial, choices: choices.map(([value, t]) => ({ value, title: t })) });
+  return [
+    option('limits', 'Table', 'low', [['low', 'Low stakes · 5 to 500'], ['high', 'High rollers · 25 to 2500']]),
+    option('players', 'Players', 'full', [['full', 'Four at the table'], ['two', 'Two at the table'], ['none', 'Just you and the dealer']]),
+    option('speed', 'Pace', 'normal', [['slow', 'Unhurried'], ['normal', 'Casino'], ['fast', 'Quick']]),
+    option('hints', 'Hints', 'off', [['off', 'None'], ['on', 'Basic strategy says']]),
+    option('talk', 'Table talk', 'on', [['on', 'Chatty'], ['off', 'Quiet']]),
+    option('tricks', 'Chip tricks', 'on', [['on', 'Fidgeting'], ['off', 'Still']]),
+  ];
+}
+
+/** The game's pages: a main menu it opens on, the rules, the options, the menu in play, and starting fresh. */
+function menus(tableId: string, paytables: PageDoc, records: PageDoc, options: OptionDoc[]) {
+  const w = (o: Partial<WidgetDoc> & Pick<WidgetDoc, 'name' | 'kind' | 'dock'>): WidgetDoc => ({
+    id: newId('w'), text: '', value: '', style: o.kind === 'button' || o.kind === 'choice' ? 'secondary' : 'body', accent: '', option: '', stats: [], columns: 'both',
+    onRise: '', onFall: '', action: '', script: '', ...o,
+  });
+  const page = (name: string, backdrop: PageDoc['backdrop'], widgets: WidgetDoc[]): PageDoc =>
+    ({ id: newId('g'), name, backdrop, color: '#0f2e1c', links: [], script: '', widgets });
+  const rules = page('rules', 'solid', [
+    w({ name: 'title', kind: 'text', style: 'title', dock: 'center', text: 'How to play' }),
+    w({ name: 'aim', kind: 'text', dock: 'center', text: 'Beat the dealer: finish nearer 21 than the dealer does, without going over. Cards count their number, faces 10, an ace 1 or 11. An ace and a ten-card first is blackjack, paid 3 to 2.' }),
+    w({ name: 'bet', kind: 'text', dock: 'center', text: 'Bet before the deal: drag chips onto a spot, or tap a spot\'s name and press the chip buttons. The big circle is your main bet; the four small ones are side bets - Paytables in the menu says what each pays.' }),
+    w({ name: 'play', kind: 'text', dock: 'center', text: 'Hit for a card, Stand to keep what you have. Double your bet for one card more; Split a pair into two hands, a bet on each; Surrender a first two for half your bet back. The dealer shows an ace: Insurance, for half your bet, pays 2 to 1 on a dealer blackjack.' }),
+    w({ name: 'dealer', kind: 'text', dock: 'center', text: 'The dealer draws to 16 and stands on every 17. Your stake carries over from game to game.' }),
+    w({ name: 'back', kind: 'button', style: 'primary', dock: 'center', text: 'Back', action: 'close' }),
+  ]);
+  const settings = page('settings', 'solid', [
+    w({ name: 'title', kind: 'text', style: 'title', dock: 'center', text: 'Options' }),
+    ...options.map((o) => w({ name: o.name, kind: 'choice', dock: 'center', text: o.title, option: o.id })),
+    w({ name: 'note', kind: 'text', style: 'note', dock: 'center', text: 'New limits start with the next hand; who sits with you, with the next game.' }),
+    w({ name: 'back', kind: 'button', style: 'primary', dock: 'center', text: 'Done', action: 'close' }),
+  ]);
+  const mainMenu = page('mainMenu', 'solid', [
+    w({ name: 'title', kind: 'text', style: 'title', dock: 'center', text: 'BLACKJACK' }),
+    w({ name: 'tagline', kind: 'text', style: 'note', dock: 'center', text: 'Four players, a six-pack shoe, and every side bet there is.' }),
+    w({ name: 'play', kind: 'button', style: 'primary', dock: 'center', text: 'Play', action: `scene:${tableId}` }),
+    w({ name: 'rulesButton', kind: 'button', dock: 'center', text: 'How to Play', action: `show:${rules.id}` }),
+    w({ name: 'paytablesButton', kind: 'button', dock: 'center', text: 'Paytables', action: `show:${paytables.id}` }),
+    w({ name: 'optionsButton', kind: 'button', dock: 'center', text: 'Options', action: `show:${settings.id}` }),
+    w({ name: 'recordsButton', kind: 'button', dock: 'center', text: 'Your Record', action: `show:${records.id}` }),
+    w({ name: 'stake', kind: 'text', style: 'note', dock: 'center', text: 'Your stake: {stakeNow()} · {allTime.hands ?? 0} hands played' }),
+    w({ name: 'credit', kind: 'text', style: 'note', dock: 'bottom', text: 'Made in felt studio' }),
+  ]);
+  const fresh = page('fresh', 'dim', [
+    w({ name: 'title', kind: 'text', style: 'title', dock: 'center', text: 'Start fresh?' }),
+    w({ name: 'what', kind: 'text', dock: 'center', text: 'Your stake goes back to 1000 and the shoe is dealt anew. Your record is kept.' }),
+    w({ name: 'yes', kind: 'button', style: 'primary', dock: 'center', text: 'Start Fresh', action: `scene:${tableId}`,
+      script: 'function onPress() {\n  startFresh();\n}\n' }),
+    w({ name: 'no', kind: 'button', dock: 'center', text: 'Keep Playing', action: 'close' }),
+  ]);
+  const paused = page('paused', 'dim', [
+    w({ name: 'title', kind: 'text', style: 'title', dock: 'center', text: 'Menu' }),
+    w({ name: 'stake', kind: 'text', style: 'note', dock: 'center', text: 'In your bank: {state.bank ?? 0} · on the table: {state.inPlay ?? 0}' }),
+    w({ name: 'resume', kind: 'button', style: 'primary', dock: 'center', text: 'Back to the Table', action: 'close' }),
+    w({ name: 'optionsButton', kind: 'button', dock: 'center', text: 'Options', action: `show:${settings.id}` }),
+    w({ name: 'rulesButton', kind: 'button', dock: 'center', text: 'How to Play', action: `show:${rules.id}` }),
+    w({ name: 'paytablesButton', kind: 'button', dock: 'center', text: 'Paytables', action: `show:${paytables.id}` }),
+    w({ name: 'recordsButton', kind: 'button', dock: 'center', text: 'Your Record', action: `show:${records.id}` }),
+    w({ name: 'again', kind: 'button', dock: 'center', text: 'New Game', action: `scene:${tableId}` }),
+    w({ name: 'freshButton', kind: 'button', dock: 'center', text: 'Start Fresh…', action: `show:${fresh.id}` }),
+    w({ name: 'quit', kind: 'button', dock: 'center', text: 'Main Menu', action: `show:${mainMenu.id}` }),
+  ]);
+  return { mainMenu, rules, settings, paused, fresh };
+}
+
 /** The Blackjack example: a whole table of players, and every bet there is. */
 export function blackjack(): ProjectDoc {
   const now = Date.now();
+  const tableId = newId('s');
   const paytables = paytablesPage();
   const stats = blackjackStats();
-  const records = recordsPage(stats);
+  const records = recordsPage(stats.filter((x) => x.name !== 'adjusted'));
+  const options = blackjackOptions();
+  const pages = menus(tableId, paytables, records, options);
   const scene: SceneDoc = {
-    id: newId('s'),
+    id: tableId,
     name: 'Table',
     board: { width: W, height: H, background: '#14532d' },
     zones: zones(),
     labels: marks(),
     buttons: [],
-    hud: screen(paytables.id, records.id),
+    hud: screen(pages.paused.id),
     hudLayout: 'around',
     wonPage: '',
     firstSeat: '', phases: [],
@@ -899,7 +1020,8 @@ export function blackjack(): ProjectDoc {
     padX: 16, padY: 8, shadow: true, effect: { ...gain.effect, duration: 2600, rise: 26 } });
   return {
     format: PROJECT_FORMAT, id: newId('p'), name: 'Blackjack', created: now, updated: now, start: scene.id, scenes: [scene],
-    pages: [paytables, records], startPage: '', flow: {}, build, theme, options: [], stats, chips, animations,
+    pages: [pages.mainMenu, pages.rules, paytables, pages.settings, records, pages.paused, pages.fresh], startPage: pages.mainMenu.id,
+    flow: {}, build, theme, options, stats, chips, animations,
     particles: [particleFrom(PARTICLE_PRESETS.find((p) => p.name === 'coins')!, [], newId('fx'))],
   };
 }

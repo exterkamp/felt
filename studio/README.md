@@ -549,6 +549,13 @@ Your stake carries over: each hand is recorded (`record('hand', { net })`),
 and a game starts you with 1000 plus every hand won and lost before -
 `allTime.net`, read once `await allTimeLoaded()` says the games kept are in.
 The Records page is a statboard of it: hands, wins, blackjacks, side bets.
+It opens on a main menu (Play, How to Play, Paytables, Options, Your
+Record, and your stake), and a Menu button at the table pauses on the same
+pages, plus New Game and Start Fresh (the stake back to 1000, the record
+kept: `record('adjust')`). Options, kept on the device: the table's limits
+(low 5-500 or high rollers 25-2500, the chip buttons with them), who sits
+with you (four, two or none), the pace, basic-strategy hints in the status
+line, table talk, chip tricks.
 The computer players play their own tricks with a few chips beside their
 banks (Riffle among them) and say things now and then, in the theme's
 `talk` float style; the dealer re-racks the house's chips between hands

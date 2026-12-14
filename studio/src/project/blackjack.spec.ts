@@ -125,6 +125,18 @@ describe('the Blackjack example', () => {
     expect(bottom.every((w) => w.hidden)).toBe(true);
     const back = readProject(JSON.parse(JSON.stringify(p)));
     expect(back.scenes[0].hud.filter((w) => w.hidden).length).toBe(bottom.length);
-    expect(back.scenes[0].hud.find((w) => w.name === 'payButton')!.hidden).toBeUndefined();
+    expect(back.scenes[0].hud.find((w) => w.name === 'menuButton')!.hidden).toBeUndefined();
+  });
+
+  it('opens on its main menu, and the menus reach every page: rules, paytables, options, records, starting fresh', () => {
+    const p = blackjack();
+    const byId = new Map(p.pages.map((x) => [x.id, x.name]));
+    expect(byId.get(p.startPage)).toBe('mainMenu');
+    const reached = (name: string) => p.pages.find((x) => x.name === name)!.widgets.map((w) => w.action).filter((a) => a.startsWith('show:')).map((a) => byId.get(a.slice(5)));
+    expect(reached('mainMenu')).toEqual(['rules', 'paytables', 'settings', 'records']);
+    expect(reached('paused')).toEqual(['settings', 'rules', 'paytables', 'records', 'fresh', 'mainMenu']);
+    expect(p.options.map((o) => o.name)).toEqual(['limits', 'players', 'speed', 'hints', 'talk', 'tricks']);
+    const settings = p.pages.find((x) => x.name === 'settings')!;
+    expect(settings.widgets.filter((w) => w.kind === 'choice').map((w) => w.option)).toEqual(p.options.map((o) => o.id));
   });
 });
