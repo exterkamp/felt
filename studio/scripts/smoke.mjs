@@ -1325,9 +1325,9 @@ await sleep(2500);
 await shot('14-blackjack-deck');
 // The layout: the felt's designs and the screen over it.
 await evaluate(`window.hudButton = (text) => [...document.querySelectorAll('.felt-hud__button')].find((b) => b.textContent.trim() === text)`);
-check(await until(`document.querySelectorAll('.felt-hud.edit .felt-hud__w').length === 18`, 3000), 'the editor shows the screen\'s eighteen widgets over the viewport');
+check(await until(`document.querySelectorAll('.felt-hud.edit .felt-hud__w').length === 23`, 3000), 'the editor shows the screen\'s twenty-three widgets over the viewport');
 check(await evaluate(`parseFloat(getComputedStyle(document.querySelector('app-scene-viewport .stage')).paddingTop) > 20`), 'laid out around the table: the stage keeps room for the top row');
-check(await evaluate(`__editor.store.scene().labels.filter((l) => l.kind === 'text' && l.arc).length === 2`), 'the rules are printed round the table in curves');
+check(await evaluate(`__editor.store.scene().labels.filter((l) => l.kind === 'text' && l.arc).length === 3`), 'the rules are printed round the table in curves: the pay, insurance, the dealer\'s rule');
 await evaluate(`document.querySelector('.felt-hud__stat').click()`);
 check(await until(`__editor.store.selection()?.kind === 'widget' && !!document.querySelector('app-widget-details') && document.querySelector('.felt-hud__stat').classList.contains('sel')`, 3000),
   'clicking a widget on the screen selects it, outlined, its details open');

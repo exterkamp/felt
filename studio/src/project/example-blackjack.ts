@@ -22,25 +22,55 @@ const GOLD = '#e3c26b';
 const CREAM = '#e9dcb4';
 const FAINT = 'rgba(233, 220, 180, 0.55)';
 const SIDES = ['pairs', 'plus3', 'ladies', 'buster'] as const;
-const SIDE_CAPTION: Record<(typeof SIDES)[number], string> = { pairs: 'PAIRS', plus3: '21+3', ladies: 'LADIES', buster: 'BUST' };
+const SIDE_CAPTION: Record<(typeof SIDES)[number], string> = { pairs: 'PAIRS', plus3: '21+3', ladies: 'LADIES', buster: 'BUSTER' };
 
 interface Point { x: number; y: number }
 interface SeatAt {
-  x: number; hand: Point; result: Point; main: Point; ins: Point; splits: Point[]; bank: Point; name: Point;
+  x: number; hand: Point; result: Point; main: Point; mainLabel: Point; ins: Point; splits: Point[]; bank: Point; toys: Point; name: Point;
   pairs: Point; plus3: Point; ladies: Point; buster: Point;
+  /** Where each side bet's caption is: just outside its circle, away from the dealer. */
+  captions: Record<(typeof SIDES)[number], Point>;
 }
 
-/** Where everything of each seat is: an arc of five, the outer ones higher, facing the dealer. */
+/** The table's middle: the dealer's place, every arc on the felt drawn round it. */
+const HUB = { x: 640, y: 10 };
+/** A point on the felt, so far from the dealer, so many degrees round from straight ahead (left negative). */
+const around = (deg: number, r: number): Point => {
+  const a = (deg * Math.PI) / 180;
+  return { x: Math.round(HUB.x + Math.sin(a) * r), y: Math.round(HUB.y + Math.cos(a) * r) };
+};
+/** The rings of the felt, out from the dealer. */
+const RING = { pays: 262, insIn: 288, insOut: 326, ins: 307, rule: 350, hand: 428, main: 568, bank: 708 };
+
+/**
+ * Where everything of each seat is: five round a half circle, facing the
+ * dealer. A seat's spots sit together as a casino prints them - the main
+ * bet, Perfect Pairs and 21+3 either side of it, Lucky Ladies and Buster
+ * just behind - and its bank behind those.
+ */
 function seatsAt(): SeatAt[] {
-  const lift = [-60, -8, 0, -8, -60];
-  return lift.map((oy, i) => {
-    const x = 160 + i * 240;
-    const hand = { x: x - 28, y: 404 + oy };
+  return [-50, -25, 0, 25, 50].map((deg) => {
+    const a = (deg * Math.PI) / 180;
+    const out = { x: Math.sin(a), y: Math.cos(a) };
+    const along = { x: Math.cos(a), y: -Math.sin(a) };
+    const from = (p: Point, sideways: number, outward: number) =>
+      ({ x: Math.round(p.x + along.x * sideways + out.x * outward), y: Math.round(p.y + along.y * sideways + out.y * outward) });
+    const at = around(deg, RING.hand);
+    const hand = { x: at.x - 28, y: at.y };
+    const main = around(deg, RING.main);
+    const sides = { pairs: from(main, -66, -8), plus3: from(main, 66, -8), ladies: from(main, -40, 56), buster: from(main, 40, 56) };
+    const bank = around(deg, RING.bank);
     return {
-      x, hand, result: { x, y: 350 + oy }, main: { x, y: 602 + oy }, ins: { x: x + 80, y: 568 + oy },
-      splits: [1, 2, 3].map((k) => ({ x: x - 92, y: hand.y + k * 30 })),
-      pairs: { x: x - 84, y: 682 + oy }, plus3: { x: x - 28, y: 682 + oy }, ladies: { x: x + 28, y: 682 + oy }, buster: { x: x + 84, y: 682 + oy },
-      bank: { x, y: 780 + oy }, name: { x, y: 834 + oy },
+      // The hand's total just under its cards, whichever way the seat faces.
+      x: main.x, hand, result: { x: at.x, y: at.y + 70 }, main, mainLabel: main,
+      // Insurance goes on the band, a little toward the middle - clear of the cards.
+      ins: around(deg * 0.8, RING.ins),
+      splits: [1, 2, 3].map((k) => ({ x: hand.x - 64, y: hand.y + k * 30 })),
+      ...sides,
+      // Each spot's name printed in its circle, as on a casino's felt: the chips cover it.
+      captions: sides,
+      // A computer player's toys go beside its bank, toward the table's edge.
+      bank, toys: from(bank, deg > 0 ? 96 : -96, -14), name: { x: bank.x, y: bank.y + 54 },
     };
   });
 }
@@ -55,7 +85,8 @@ const SCRIPT = String.raw`// Blackjack at a full table: four computer players an
 // dealer, from a six-pack shoe (Outliner › Decks: three red packs, three blue).
 //
 // Every bet is chips (the Chips tab). Drag them from your bank onto a spot -
-// or tap a spot's name under it, and press +5, +25 or +100. The big circle is
+// or choose a spot (tap it, or its name, or a Bet On button down the side),
+// and press +5, +25 or +100. The big circle is
 // the main bet (5 to 500); the four small ones are side bets (up to 100):
 //   PAIRS   Perfect Pairs - your first two cards a pair.
 //   21+3    your first two and the dealer's up card, as a poker hand.
@@ -245,6 +276,7 @@ function applyLimits() {
   CHIP_BUTTONS = l.chips;
   [chip5, chip25, chip100].forEach((b, k) => { b.text = '+' + l.chips[k]; });
   SPOT_NAME.main = 'your main bet (' + MIN_BET + ' to ' + MAX_BET + ')';
+  limitsSign.text = 'BETS ' + MIN_BET + ' TO ' + MAX_BET + '\nSIDE BETS TO ' + MAX_SIDE;
 }
 const RACK = [].concat(Array(10).fill(500), Array(20).fill(100), Array(30).fill(25), Array(30).fill(5), Array(20).fill(1));
 const THEIR_BANK = [].concat(Array(2).fill(100), Array(8).fill(25), Array(20).fill(5));
@@ -256,7 +288,11 @@ const hands = [hand0, hand1, hand2, hand3, hand4];
 const results = [res0, res1, res2, res3, res4];
 const names = [who0, who1, who2, who3, who4];
 const picks = { main: pickMain, pairs: pickPairs, plus3: pickPlus3, ladies: pickLadies, buster: pickBuster };
-const GROUPS = { bet: [chip5, chip25, chip100, clearBets, rebet, deal], play: [hit, stand, double, split, surrender], insure: [insure, noInsure] };
+const rings = { main: ringMain, pairs: ringPairs, plus3: ringPlus3, ladies: ringLadies, buster: ringBuster };
+/** The Bet On buttons, beside the table: the spot your chips go on, chosen without finding it on the felt. */
+const spotButtons = { main: onMain, pairs: onPairs, plus3: onPlus3, ladies: onLadies, buster: onBuster };
+const SPOT_BUTTON = { main: 'Bet', pairs: 'Pairs', plus3: '21+3', ladies: 'Ladies', buster: 'Buster' };
+const GROUPS = { bet: [chip5, chip25, chip100, clearBets, rebet, deal, ...Object.values(spotButtons)], play: [hit, stand, double, split, surrender], insure: [insure, noInsure] };
 
 const cardOf = (c) => ({ rank: rank(c), suit: c.card.suit });
 const cardsIn = (zone) => zone.cards.map(cardOf);
@@ -319,7 +355,7 @@ async function setup() {
     results[i].text = '';
     if (!seated.has(i)) return;
     chips.stack(bankOf(i), { x: s.bank.x, y: s.bank.y, chips: i === HUMAN ? chipsFor(stake) : theirs, perColumn: 14, messy: 0.3 });
-    if (i !== HUMAN) chips.stack('toys' + i, { x: s.bank.x + 86, y: s.bank.y - 6, chips: TOYS, messy: 0.25 });
+    if (i !== HUMAN) chips.stack('toys' + i, { x: s.toys.x, y: s.toys.y, chips: TOYS, messy: 0.25 });
     chips.stack('main' + i, { x: s.main.x, y: s.main.y, messy: 0.15 });
     chips.stack('ins' + i, { x: s.ins.x, y: s.ins.y, messy: 0.15 });
     s.splits.forEach((at, k) => chips.stack('split' + i + '_' + (k + 1), { x: at.x, y: at.y, messy: 0.15 }));
@@ -372,7 +408,7 @@ function press(what) {
   if (a) a(what);
 }
 
-/** Taps a spot's name: chips pressed for go there. */
+/** A spot chosen - tapped on the felt, or its Bet On button: chips pressed for go there. */
 function pick(spot) {
   picked = spot;
   showPick();
@@ -380,6 +416,8 @@ function pick(spot) {
 }
 function showPick() {
   for (const [spot, label] of Object.entries(picks)) label.color = spot === picked ? '${GOLD}' : '${FAINT}';
+  for (const [spot, ring] of Object.entries(rings)) ring.color = spot === picked ? '${GOLD}' : '${FAINT}';
+  for (const [spot, b] of Object.entries(spotButtons)) b.text = (spot === picked ? '▸ ' : '') + SPOT_BUTTON[spot];
 }
 
 /** The chip buttons, by place: +5, +25, +100 at the low limits, +25, +100, +500 at the high. */
@@ -414,6 +452,7 @@ function betAgain() {
 function tally() {
   state.bank = worth(bankOf(HUMAN));
   state.inPlay = spotsOf(HUMAN).reduce((n, s) => n + worth(s), 0);
+  showPick();
 }
 
 // --- fidgeting -------------------------------------------------------------------------
@@ -454,7 +493,7 @@ async function round(t) {
   handStart = worth(bankOf(HUMAN));
   await betsByComputers(t);
   startFidgets();
-  say('Place your bets - drag chips onto a spot, or tap a spot\'s name and press +5, +25, +100 - then Deal.');
+  say('Place your bets - choose a spot (Bet On, at the side, or tap it on the felt) and press the chips - then Deal.');
   await ask(t, 'bet', null, '');
   stopFidgets();
   phase = 'deal';
@@ -809,31 +848,55 @@ function showDealer() {
 }
 `;
 
-/** The felt's words and shapes: the table's rules round its middle, each seat's spots and names. */
+/** The felt's words and shapes, as a casino prints them: the rules on arcs round the dealer, the insurance band, the limits sign, each seat's spots and the side bets' pays. */
 function marks(): LabelDoc[] {
   const mark = (o: Partial<LabelDoc> & Pick<LabelDoc, 'x' | 'y'>): LabelDoc => ({ ...newLabel(o.kind ?? 'text', o.x, o.y), ...o });
-  const ring = (at: Point, size: number, color = FAINT, stroke = 1.5) =>
-    mark({ kind: 'shape', shape: 'ellipse', x: at.x, y: at.y, width: size, height: size, stroke, color, opacity: 0.85 });
+  const ring = (at: Point, size: number, color = FAINT, stroke = 1.5, extra: Partial<LabelDoc> = {}) =>
+    mark({ kind: 'shape', shape: 'ellipse', x: at.x, y: at.y, width: size, height: size, stroke, color, opacity: 0.85, ...extra });
+  // A circle round the dealer, so far out: most of it is off the felt, the rest an arc.
+  const arcLine = (r: number, color: string, stroke: number) =>
+    mark({ kind: 'shape', shape: 'ellipse', x: HUB.x, y: HUB.y, width: r * 2, height: r * 2, stroke, color, opacity: 0.7 });
+  // Words round an arc about the dealer: a negative arc bends them up at the ends.
+  const curved = (r: number, text: string, size: number, color: string, extra: Partial<LabelDoc> = {}) =>
+    mark({ x: HUB.x, y: HUB.y + r, text, size, arc: -r, spacing: 0.12, color, ...extra });
+  // A side bet's pays, printed in a corner of the felt.
+  const pays = (x: number, y: number, title: string, lines: string[]) => [
+    mark({ x, y, text: title, size: 14, bold: true, spacing: 0.14, color: GOLD }),
+    mark({ x, y: y + 14 + lines.length * 7.5, text: lines.join('\n'), size: 10, spacing: 0.08, color: CREAM }),
+  ];
   const out: LabelDoc[] = [
-    mark({ x: 640, y: 284, text: 'BLACKJACK PAYS 3 TO 2', size: 22, arc: -1100, spacing: 0.14, bold: true, color: GOLD }),
-    mark({ x: 640, y: 310, text: 'DEALER STANDS ON ALL 17s  ·  INSURANCE PAYS 2 TO 1', size: 12, arc: -1160, spacing: 0.1, color: CREAM }),
+    // The dealer's rack and its cards.
     mark({ kind: 'shape', shape: 'rect', x: 640, y: 88, width: 330, height: 84, radius: 10, stroke: 1.5, color: FAINT, opacity: 0.6 }),
-    mark({ name: 'dealerTotal', x: 640, y: 244, text: '', size: 15, bold: true, color: CREAM }),
+    mark({ name: 'dealerTotal', x: 500, y: 184, text: '', size: 15, bold: true, color: CREAM }),
     mark({ x: 90, y: 178, text: 'DISCARDS', size: 9, spacing: 0.2, color: FAINT }),
     mark({ x: 1190, y: 178, text: 'SHOE', size: 9, spacing: 0.2, color: FAINT }),
+    // The rules, round the dealer: the pay, the insurance band, the dealer's rule.
+    curved(RING.pays, 'BLACKJACK PAYS 3 TO 2', 22, GOLD, { bold: true, spacing: 0.14 }),
+    arcLine(RING.insIn, GOLD, 1.5),
+    arcLine(RING.insOut, GOLD, 1.5),
+    curved(RING.ins, 'INSURANCE PAYS 2 TO 1', 14, GOLD, { bold: true, spacing: 0.2 }),
+    curved(RING.rule, 'DEALER MUST DRAW TO 16 AND STAND ON ALL 17s', 11, CREAM, { spacing: 0.14 }),
+    // The table's limits, on a sign - the script writes them, from the options.
+    mark({ kind: 'shape', shape: 'rect', x: 262, y: 68, width: 190, height: 76, radius: 8, stroke: 1.5, color: GOLD, opacity: 0.7 }),
+    mark({ x: 262, y: 44, text: 'TABLE LIMITS', size: 10, spacing: 0.25, color: GOLD, bold: true }),
+    mark({ name: 'limitsSign', x: 262, y: 76, text: 'BETS 5 TO 500\nSIDE BETS TO 100', size: 12, bold: true, color: CREAM }),
+    // The side bets' pays, in the corners.
+    ...pays(130, 640, 'PERFECT PAIRS', ['PERFECT PAIR 25 TO 1', 'COLOURED PAIR 12 TO 1', 'MIXED PAIR 6 TO 1']),
+    ...pays(130, 740, '21 + 3', ['SUITED TRIPS 100 TO 1', 'STRAIGHT FLUSH 40 TO 1', 'THREE OF A KIND 30 TO 1', 'STRAIGHT 10 TO 1', 'FLUSH 5 TO 1']),
+    ...pays(1150, 620, 'LUCKY LADIES', ['QUEENS OF HEARTS AND', 'DEALER BLACKJACK 1000 TO 1', 'QUEENS OF HEARTS 125 TO 1', 'MATCHED 20 19 · SUITED 20 9', 'ANY 20 4 TO 1']),
+    ...pays(1150, 744, 'BUSTER', ['DEALER BUSTS IN 8+ CARDS 250', '7 CARDS 50 · 6 CARDS 15', '5 CARDS 4 · 4 CARDS 2', '3 CARDS 1 TO 1']),
   ];
-  const pickNames: Record<string, string> = { main: 'pickMain', pairs: 'pickPairs', plus3: 'pickPlus3', ladies: 'pickLadies', buster: 'pickBuster' };
+  const cap = (k: string) => k[0]!.toUpperCase() + k.slice(1);
   PLAN.seats.forEach((s, i) => {
     const you = i === 2;
-    out.push(ring(s.main, 70, you ? GOLD : FAINT, 2));
-    out.push(ring(s.ins, 38, FAINT, 1));
-    out.push(mark({ x: s.ins.x, y: s.ins.y + 26, text: 'INS', size: 8, spacing: 0.2, color: FAINT }));
-    out.push(mark({ name: you ? pickNames['main'] : '', x: s.main.x, y: s.main.y + 46, text: 'BET', size: 10, spacing: 0.25, color: FAINT,
-      script: you ? "function onTap() {\n  pick('main');\n}\n" : '' }));
+    // Your spots answer a tap - the circle or its name: chips pressed for go there.
+    const tap = (spot: string) => (you ? `function onTap() {\n  pick('${spot}');\n}\n` : '');
+    out.push(ring(s.main, 72, you ? GOLD : FAINT, 2, { name: you ? 'ringMain' : '', script: tap('main') }));
+    out.push(mark({ name: you ? 'pickMain' : '', x: s.mainLabel.x, y: s.mainLabel.y, text: 'BET', size: 13, spacing: 0.25, color: FAINT, bold: true, script: tap('main') }));
     for (const sd of SIDES) {
-      out.push(ring(s[sd], 44));
-      out.push(mark({ name: you ? pickNames[sd] : '', x: s[sd].x, y: s[sd].y + 32, text: SIDE_CAPTION[sd], size: 10, spacing: 0.12, color: FAINT,
-        script: you ? `function onTap() {\n  pick('${sd}');\n}\n` : '' }));
+      out.push(ring(s[sd], 50, FAINT, 1.5, { name: you ? 'ring' + cap(sd) : '', script: tap(sd) }));
+      out.push(mark({ name: you ? 'pick' + cap(sd) : '', x: s.captions[sd].x, y: s.captions[sd].y, text: SIDE_CAPTION[sd], size: 9, spacing: 0.06, color: FAINT, bold: true,
+        script: tap(sd) }));
     }
     out.push(mark({ name: `res${i}`, x: s.result.x, y: s.result.y, text: '', size: 13, bold: true, color: CREAM }));
     out.push(mark({ name: `who${i}`, x: s.name.x, y: s.name.y, text: '', size: 14, bold: true, color: CREAM, font: 'display' }));
@@ -859,9 +922,9 @@ function screen(menu: string): WidgetDoc[] {
     id: newId('w'), text: '', value: '', style: o.kind === 'stat' ? 'stat' : o.kind === 'button' ? 'primary' : 'body', accent: '', option: '',
     stats: [], columns: 'both', onRise: '', onFall: '', action: '', script: '', ...o,
   });
-  const button = (name: string, text: string, call: string, style = 'primary') =>
+  const button = (name: string, text: string, call: string, style = 'primary', dock: WidgetDoc['dock'] = 'bottom') =>
     // Hidden at the start: the table shows each group of them when it asks.
-    w({ name, kind: 'button', style, dock: 'bottom', text, hidden: true, script: `function onPress() {\n  ${call};\n}\n` });
+    w({ name, kind: 'button', style, dock, text, hidden: true, script: `function onPress() {\n  ${call};\n}\n` });
   return [
     w({ name: 'bankStat', kind: 'stat', dock: 'top-left', text: 'Bank', value: '{state.bank ?? 0}', accent: '#7fd18b', onRise: 'gain', onFall: 'loss' }),
     w({ name: 'betStat', kind: 'stat', dock: 'top-left', text: 'Bet', value: '{state.inPlay ?? 0}', accent: '#ffd166' }),
@@ -873,6 +936,10 @@ function screen(menu: string): WidgetDoc[] {
     button('hit', 'Hit', "press('hit')"), button('stand', 'Stand', "press('stand')"), button('double', 'Double', "press('double')", 'secondary'),
     button('split', 'Split', "press('split')", 'secondary'), button('surrender', 'Surrender', "press('surrender')", 'secondary'),
     button('insure', 'Insure', "press('insure')"), button('noInsure', 'No thanks', "press('no')", 'secondary'),
+    // Bet On: which spot the chip buttons put chips on - the same as tapping it on the felt.
+    button('onMain', 'Bet', "pick('main')", 'compact', 'left'), button('onPairs', 'Pairs', "pick('pairs')", 'compact', 'left'),
+    button('onPlus3', '21+3', "pick('plus3')", 'compact', 'left'), button('onLadies', 'Ladies', "pick('ladies')", 'compact', 'left'),
+    button('onBuster', 'Buster', "pick('buster')", 'compact', 'left'),
   ];
 }
 
@@ -952,7 +1019,7 @@ function menus(tableId: string, paytables: PageDoc, records: PageDoc, options: O
   const rules = page('rules', 'solid', [
     w({ name: 'title', kind: 'text', style: 'title', dock: 'center', text: 'How to play' }),
     w({ name: 'aim', kind: 'text', dock: 'center', text: 'Beat the dealer: finish nearer 21 than the dealer does, without going over. Cards count their number, faces 10, an ace 1 or 11. An ace and a ten-card first is blackjack, paid 3 to 2.' }),
-    w({ name: 'bet', kind: 'text', dock: 'center', text: 'Bet before the deal: drag chips onto a spot, or tap a spot\'s name and press the chip buttons. The big circle is your main bet; the four small ones are side bets - Paytables in the menu says what each pays.' }),
+    w({ name: 'bet', kind: 'text', dock: 'center', text: 'Bet before the deal: choose a spot - with the Bet On buttons at the side, or by tapping it on the felt - and press the chip buttons, or drag chips onto it. The big circle is your main bet; the four small ones are side bets, their pays printed in the corners of the felt. Insurance is offered when the dealer shows an ace: it goes on the band round the dealer.' }),
     w({ name: 'play', kind: 'text', dock: 'center', text: 'Hit for a card, Stand to keep what you have. Double your bet for one card more; Split a pair into two hands, a bet on each; Surrender a first two for half your bet back. The dealer shows an ace: Insurance, for half your bet, pays 2 to 1 on a dealer blackjack.' }),
     w({ name: 'dealer', kind: 'text', dock: 'center', text: 'The dealer draws to 16 and stands on every 17. Your stake carries over from game to game.' }),
     w({ name: 'back', kind: 'button', style: 'primary', dock: 'center', text: 'Back', action: 'close' }),
