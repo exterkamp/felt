@@ -168,6 +168,12 @@ export function chipsApi(board: Board, docs: { chips?: ChipsDoc; animations?: re
       tossing = options.throw ?? true;
       drag(piecesNow());
     },
+    /** A stack made up again in the fewest chips, in place - the house racking its chips between hands. */
+    colorUp(stack: unknown): void {
+      if (over) return;
+      const s = stackOf(stack, 'chips.colorUp');
+      if (s && !s.empty) piecesNow().colorUp(s);
+    },
     /** Every chip back in its stack's columns. */
     squareUp(stack?: unknown): void {
       if (over) return;

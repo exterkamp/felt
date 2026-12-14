@@ -809,6 +809,11 @@ export function startGame(scene: SceneDoc, host: GameHost, seed = Math.floor(Mat
     stats: statsView,
     /** The game's statistics over every game kept, this one too: allTime.wins. */
     allTime: allTimeView,
+    /**
+     * Resolves once every game kept before is read - allTime counts them from then on. The store is read as
+     * the game starts; a setup that starts from a lifetime number (a bankroll) awaits this first.
+     */
+    allTimeLoaded: () => host.records?.store.ready ?? Promise.resolve(),
     /** The player's options, by name: options.draw. Read only - setOption changes one. */
     options: optionsView,
     /** Sets one of the player's options, as a choice on a page would: kept, and onOption told. */

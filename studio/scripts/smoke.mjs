@@ -1325,7 +1325,7 @@ await sleep(2500);
 await shot('14-blackjack-deck');
 // The layout: the felt's designs and the screen over it.
 await evaluate(`window.hudButton = (text) => [...document.querySelectorAll('.felt-hud__button')].find((b) => b.textContent.trim() === text)`);
-check(await until(`document.querySelectorAll('.felt-hud.edit .felt-hud__w').length === 18`, 3000), 'the editor shows the screen\'s eighteen widgets over the viewport');
+check(await until(`document.querySelectorAll('.felt-hud.edit .felt-hud__w').length === 19`, 3000), 'the editor shows the screen\'s nineteen widgets over the viewport');
 check(await evaluate(`parseFloat(getComputedStyle(document.querySelector('app-scene-viewport .stage')).paddingTop) > 20`), 'laid out around the table: the stage keeps room for the top row');
 check(await evaluate(`__editor.store.scene().labels.filter((l) => l.kind === 'text' && l.arc).length === 2`), 'the rules are printed round the table in curves');
 await evaluate(`document.querySelector('.felt-hud__stat').click()`);
@@ -1430,6 +1430,16 @@ check(await until(`${bjWorth('ins2')} === 15`, 20000), 'insured: 15 on the insur
 check(await until(`${bjShown('Deal')} && ${bjWorth('ins2')} === 0 && ${bjWorth('main2')} === 0`, 90000), 'the dealer has blackjack: the hand is over at once');
 check(await evaluate(`${bjWorth('bank2')} === ${bankBefore}`), `and the insurance paid for the bet: the bank is where it was (${bankBefore})`);
 await shot('16c-blackjack-insured');
+// Your stake carries over: a new game starts you with what you left with, from the hands kept.
+const kept = await evaluate(`${bjWorth('bank2')}`);
+await evaluate(`__editor.viewport().session().newGame()`);
+check(await until(`${bjShown('Deal')} && ${bjWorth('bank2')} === ${kept}`, 60000), `a new game starts you where you left off: the stake carries over (${kept})`);
+await evaluate(`hudButton('Records').click()`);
+check(await until(`[...document.querySelectorAll('.felt-hud__statboard')].some((e) => e.offsetParent && /Hands played/.test(e.textContent) && /Won and lost/.test(e.textContent))`, 5000),
+  'Records: hands played, won and lost, blackjacks, side bets - this game, and every game');
+await sleep(500);
+await shot('16d-blackjack-records');
+await evaluate(`hudButton('Back to the table').click()`);
 check(await evaluate(`__editor.store.lines().every((l) => l.level !== 'error')`), 'no script errors');
 await clickText('Stop', '.toolbar button');
 

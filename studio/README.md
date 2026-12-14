@@ -545,6 +545,14 @@ dragging chips onto a spot, or by tapping a spot's name and pressing +5,
 - totals, the side bets' paytables, basic strategy - are a region of plain
 functions at the top of its script, tested on their own
 (`project/blackjack.spec.ts`).
+Your stake carries over: each hand is recorded (`record('hand', { net })`),
+and a game starts you with 1000 plus every hand won and lost before -
+`allTime.net`, read once `await allTimeLoaded()` says the games kept are in.
+The Records page is a statboard of it: hands, wins, blackjacks, side bets.
+The computer players play their own tricks with a few chips beside their
+banks (Riffle among them) and say things now and then, in the theme's
+`talk` float style; the dealer re-racks the house's chips between hands
+(`chips.colorUp`).
 
 The **Chip Tricks** example shows it all off: three players fidgeting, and a
 button for every trick on your own stack and on a row of cards.

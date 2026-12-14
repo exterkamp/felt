@@ -164,6 +164,26 @@ export const CLIP_PRESETS: readonly Preset[] = [
     }),
   },
   {
+    id: 'riffle', name: 'Riffle', subject: 'chips', hint: 'The top six chips split into two stacks side by side and riffled back into one, alternately',
+    make: ({ diameter: d, thickness: t }) => {
+      // Lifted, split - the 1st, 3rd and 5th one way, the others the other - and set down as two stacks on
+      // the rest. Each chip then rises to the height it will have, so the two halves are interleaved in
+      // height before they meet: pushed together, no chip ever meets another at its own height.
+      const a = d * 0.55;
+      const half: Record<number, number> = { 0: -3, 1: -2, 2: -2, 3: -1, 4: -1, 5: 0 };
+      return {
+        name: 'riffle', subject: 'chips', duration: 1600, parts: 6, tracks: [0, 1, 2, 3, 4, 5].flatMap((i) => {
+          const side = i % 2 ? 1 : -1;
+          return [
+            track(i, 'z', [[0, 0], [250, 2 * t, 'Quad.easeOut'], [550, 2 * t], [850, half[i] * t], [1000, half[i] * t], [1200, 0, 'Quad.easeOut'], [1600, 0]]),
+            track(i, 'x', [[0, 0], [250, 0], [550, side * a], [1200, side * a], [1550, 0, 'Back.easeOut']]),
+            track(i, 'angle', [[550, 0], [850, side * 8], [1200, side * 8], [1550, 0]]),
+          ];
+        }),
+      };
+    },
+  },
+  {
     id: 'peek', name: 'Peek', subject: 'cards', hint: 'The first card lifted at its near end to look underneath',
     make: () => ({
       name: 'peek', subject: 'cards', duration: 1300, parts: 1, tracks: [

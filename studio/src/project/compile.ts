@@ -31,7 +31,7 @@ export const API_NAMES = [
   'move', 'flip', 'say', 'log', 'wait', 'random', 'firstAccepting', 'canMove', 'follows', 'inSequence',
   'seats', 'whoseTurn', 'nextTurn', 'turns', 'win', 'SUITS', 'RANKS', 'spawn', 'destroy', 'decks', 'deckOf',
   'showPage', 'hidePage', 'goto', 'pages', 'float', 'banner', 'glow', 'burst', 'options', 'setOption', 'record', 'stats', 'allTime', 'lose',
-  'chips', 'animate', 'fidget',
+  'chips', 'animate', 'fidget', 'allTimeLoaded',
 ] as const;
 
 export const HOOK_NAMES = ['setup', 'onTap', 'onMove', 'isWon', 'onWin', 'onTurn', 'onTurnEnd', 'onRound', 'onPhase', 'onPress', 'onOption', 'onEvent', 'onLose'] as const;
