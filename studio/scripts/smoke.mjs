@@ -1417,12 +1417,19 @@ await shot('16-blackjack-insurance');
 await evaluate(`hudButton('No thanks').click()`);
 check(await until(`${bjShown('Split')} && ${bjShown('Hit')}`, 90000), 'no dealer blackjack, the computers to your right play, and your pair can split');
 check(await evaluate(`/The book says: split/.test(document.querySelector('output.status')?.textContent ?? '')`), 'and with hints on, the status line says what basic strategy would do: split');
+// The first hand's second card a five: 13.
+await stackShoe([['5', 'hearts']]);
 await evaluate(`hudButton('Split').click()`);
 check(await until(`${bg}.zones.hand2[1].size === 1 && ${bg}.zones.hand2[0].size === 2 && ${bjWorth('split2_1')} === 30 && ${bjShown('Stand')}`, 15000),
   'split: the second eight moved to a hand of its own, its own bet beside it; the first played on');
 await shot('16a-blackjack-split');
-await evaluate(`hudButton('Stand').click()`);
-await until(`${bjShown('Stand')}`, 60000);
+// A king on 13: bust - the bet and the cards are taken at once, before the second hand plays.
+const trayBefore = await evaluate(`${bg}.zones.tray.size`);
+await stackShoe([['K', 'spades']]);
+await evaluate(`hudButton('Hit').click()`);
+check(await until(`${bg}.zones.hand2[0].size === 0 && ${bjWorth('main2')} === 0 && ${bg}.zones.tray.size === ${trayBefore} + 3 && ${bg}.zones.hand2[1].size === 2 && ${bjShown('Stand')}`, 20000),
+  'a bust is taken at once: the bet to the rack, its three cards to the tray, and the second hand plays on');
+await shot('16aa-blackjack-bust');
 await evaluate(`hudButton('Stand').click()`);
 check(await until(`${bjShown('Deal')} && ${bjWorth('main2')} === 0 && ${bjWorth('split2_1')} === 0 && ${bg}.zones.dealer.size === 0`, 150000),
   'both hands stood: the rest play, the dealer draws, the hands are settled and the chips go home');

@@ -535,7 +535,7 @@ async function round(t) {
   // The dealer: the hole card, then to 17 - if anyone is still in it, or has bet the dealer busts.
   await on(t, flip(dealer.cards[1], true));
   showDealer();
-  const anyone = playing.some((i) => places[i].hands.some((h) => !h.natural && !h.surrendered && handTotal(cardsIn(h.zone)).total <= 21) || worth('buster' + i));
+  const anyone = playing.some((i) => places[i].hands.some((h) => !h.outcome) || worth('buster' + i));
   while (anyone && handTotal(cardsIn(dealer)).total < 17) {
     await on(t, pause(320));
     await on(t, move(shoe.top, dealer, flight(220)));
@@ -688,6 +688,24 @@ async function playHand(t, i, k, up) {
   }
   h.done = true;
   showHands(i);
+  const final = handTotal(cardsIn(h.zone)).total;
+  if (final > 21 || h.surrendered) await takeHand(t, i, h, final);
+}
+
+/** A bust or a surrender is settled on the spot, as at a casino: the bet swept to the rack (half of it, given up), the cards to the tray. */
+async function takeHand(t, i, h, total) {
+  h.outcome = h.surrendered ? 'Surrender' : 'Bust';
+  h.total = total;
+  showHands(i);
+  if (i === HUMAN) banner(h.outcome, 'notice');
+  else if (!h.surrendered) talk(i, 'bust', 0.6);
+  await on(t, pause(h.surrendered ? 320 : 560));
+  const bet = worth(h.bet);
+  await on(t, Promise.all([
+    h.surrendered ? chips.pay(h.bet, 'rack', Math.floor(bet / 2), { settle: false }).then(() => worth(h.bet) && chips.move(h.bet, bankOf(i))) : toHouse(h.bet),
+    move([...h.zone.cards], tray, flight(260)),
+  ]));
+  tally();
 }
 
 /** Every hand against the dealer's. */
@@ -697,12 +715,11 @@ async function settle(t, playing) {
   await on(t, Promise.all(playing.map((i) => {
     const moves = [side(i, 'buster', buster(cardsIn(dealer)))];
     for (const h of places[i].hands) {
-      if (h.natural) continue;
+      // Blackjacks were paid, busts and surrenders taken, as they happened.
+      if (h.outcome) continue;
       const total = handTotal(cardsIn(h.zone)).total;
       const bet = worth(h.bet);
-      if (h.surrendered) { h.outcome = 'Surrender'; moves.push(chips.pay(h.bet, 'rack', Math.floor(bet / 2), { settle: false })); }
-      else if (total > 21) { h.outcome = 'Bust'; moves.push(toHouse(h.bet)); }
-      else if (busted || total > d) { h.outcome = 'Win'; moves.push(pay(h.bet, bet)); }
+      if (busted || total > d) { h.outcome = 'Win'; moves.push(pay(h.bet, bet)); }
       else if (total === d) h.outcome = 'Push';
       else { h.outcome = 'Lose'; moves.push(toHouse(h.bet)); }
     }
@@ -712,14 +729,15 @@ async function settle(t, playing) {
     showHands(i);
     if (i === HUMAN) continue;
     const outcomes = places[i].hands.map((h) => h.outcome);
-    talk(i, outcomes.includes('Win') ? 'win' : outcomes.includes('Bust') ? 'bust' : outcomes.includes('Lose') ? 'lose' : '', 0.45);
+    talk(i, outcomes.includes('Win') ? 'win' : outcomes.includes('Lose') ? 'lose' : '', 0.45);
   }
   const mine = places[HUMAN];
   if (mine) {
     const outcomes = mine.hands.map((h) => h.outcome);
     if (outcomes.includes('Win') || outcomes.includes('Blackjack')) { banner(busted ? 'Dealer busts - you win!' : 'You win!', 'callout'); burst(AT.seats[HUMAN].main, 'coins'); }
     else if (outcomes.every((o) => o === 'Push')) banner('Push', 'notice');
-    else banner(outcomes.length > 1 ? outcomes.join(' · ') : outcomes[0], 'notice');
+    // A hand that went bust or was given up had its banner then.
+    else if (!outcomes.every((o) => o === 'Bust' || o === 'Surrender')) banner(outcomes.length > 1 ? outcomes.join(' · ') : outcomes[0], 'notice');
   }
 }
 
@@ -771,7 +789,8 @@ function onOption({ name }) {
 
 function handText(h) {
   const cards = cardsIn(h.zone);
-  if (!cards.length) return '';
+  // Taken already: the cards in the tray, the outcome still shown.
+  if (!cards.length) return h.outcome ? h.outcome + (h.outcome === 'Bust' ? ' ' + h.total : '') : '';
   const { total, soft } = handTotal(cards);
   if (h.outcome) return h.outcome === 'Blackjack' ? 'Blackjack!' : h.outcome + (h.outcome === 'Surrender' ? '' : ' ' + total);
   if (h.natural || isNatural(cards) && !h.split) return 'Blackjack';
