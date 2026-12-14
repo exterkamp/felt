@@ -2,7 +2,7 @@
 // cribbage board. The arithmetic (chips.ts, dice.ts, pegging.ts) is pure and
 // runs in node; the rest draws them on a board.
 export {
-  CASINO_CHIPS, ChipSet, chipLabel, chipStackLayout, colorUp, exactChips, makeChange, payFrom, stackValue,
+  CASINO_CHIPS, ChipSet, chipLabel, chipStackLayout, sortedChipLayout, colorUp, exactChips, makeChange, payFrom, stackValue,
 } from './chips.js';
 export type { BrokenChip, ChipLayout, ChipPlace, Denomination, Payment } from './chips.js';
 export {

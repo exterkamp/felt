@@ -105,6 +105,12 @@ export interface PiecesDragOptions {
    * and a flicked stack slides as one. Default 700; false never throws.
    */
   throwFrom?: number | false;
+  /**
+   * Chips set down away from any stack that takes them: 'loose', a stack of
+   * their own where they are (the default); 'home', back on the stack they
+   * were taken from - a player's chips go only where the game lets them.
+   */
+  strays?: 'loose' | 'home';
 }
 
 export class Pieces implements StackHost {
@@ -257,8 +263,7 @@ export class Pieces implements StackHost {
     const motion = ChipMotion.of(this.board);
     const at = to.chips.indexOf(chip);
     // The chips under it in its own column: a tall stack is columns side by side.
-    const per = to.layoutOptions.perColumn ?? 20;
-    const from = Math.floor(at / per) * per;
+    const [from] = to.columnOf(at);
     const under = to.chips.slice(from, at).filter((c) => !c.loose && !motion.riding(c));
     // A little off level, from the chip and its place: every landing rocks its own way.
     const r = seeded(seedOf(`${to.id}:${at}:${flight}`));
@@ -308,6 +313,8 @@ export class Pieces implements StackHost {
     const sources = new Set(list.map((c) => c.stack).filter((s): s is ChipStack => s !== undefined));
     for (const chip of list) to.adopt(chip);
     for (const source of sources) if (source !== to) source.layout(140);
+    // A sorted stack makes room where each chip goes, not only on top.
+    if (to.sorted) to.layout(140);
     this.emit('move', { chips: list, from, to, value: list.reduce((n, c) => n + c.value, 0), by: options.by ?? 'api' });
     if (options.instant) {
       to.layout();
@@ -322,7 +329,8 @@ export class Pieces implements StackHost {
       chip.depth = PIECE_FLYING_DEPTH + flight;
       const distance = Math.hypot(place.x - chip.x, place.y - chip.y);
       const duration = options.duration ?? Math.min(620, 260 + distance * 0.7);
-      const settle = options.settle ?? true;
+      // A stack drawn at a scale of its own has its chips set in place: the physics knows one size of chip.
+      const settle = (options.settle ?? true) && to.scale === 1;
       // Up and over to just above its place, then let fall onto the chips under it.
       this.rise(chip, place.z + (settle ? this.landing.drop : 0), duration, i * stagger);
       return throwCard(this.board, chip, place, {
@@ -332,6 +340,8 @@ export class Pieces implements StackHost {
         arc: options.arc ?? 18,
         pop: false,
         ease: 'Cubic.easeOut',
+        // Growing or shrinking on the way, to the size its stack draws chips.
+        settleScale: to.scale,
       }).then((): Promise<void> | undefined => {
         if (this.moving.get(chip) !== flight) return undefined;
         if (chip.stack !== to || chip.isDestroyed) { this.moving.delete(chip); return undefined; }
@@ -571,8 +581,7 @@ export class Pieces implements StackHost {
         if (!from || !canTake(node, from) || this.moving.has(node)) { pointer.refuse?.(); return; }
         // It and the chips on it - in its own column, not the next one over.
         const index = from.chips.indexOf(node);
-        const per = from.layoutOptions.perColumn ?? 20;
-        const group = from.chips.slice(index, (Math.floor(index / per) + 1) * per);
+        const group = from.chips.slice(index, from.columnOf(index)[1]);
         for (const chip of group) animator.stop(chip, 'move');
         held = { lead: node, group, from, grip: { x: pointer.x - node.x, y: pointer.y - node.y },
           rel: group.map((c) => ({ x: c.x - node.x, y: c.y - node.y })) };
@@ -655,13 +664,13 @@ export class Pieces implements StackHost {
             board.off('update', follow);
             held = undefined;
             const caught = path.caught !== undefined ? targets[path.caught] : undefined;
-            this.settleGroup(group, was.from, caught, { x: lead.x, y: lead.y }, 'flick');
+            this.settleGroup(group, was.from, caught ?? (options.strays === 'home' ? was.from : undefined), { x: lead.x, y: lead.y }, 'flick');
           },
         });
         return;
       }
-      // Set down on its own stack: back where it was. Anywhere else: a new stack.
-      const home = was.from && was.from.contains(at, 6);
+      // Set down on its own stack: back where it was. Anywhere else: a new stack - or home, if strays go home.
+      const home = was.from && (options.strays === 'home' || was.from.contains(at, 6));
       this.settleGroup(group, was.from, home ? was.from : undefined, { x: lead.x, y: lead.y }, 'drag');
     };
     const pointerdown = (pointer: BoardPointer) => {
@@ -768,7 +777,7 @@ export class Pieces implements StackHost {
       return;
     }
     if (into) { void this.move(group, into, { by, arc: 4, stagger: 0, duration: 180 }); return; }
-    const loose = this.stack({ x: at.x, y: at.y });
+    const loose = this.stack({ x: at.x, y: at.y, scale: from?.scale });
     for (const chip of group) loose.adopt(chip);
     from?.layout(140);
     loose.layout(160);

@@ -32,6 +32,7 @@ export const SCENE_HOOKS: HookDoc[] = [
   { name: 'onLose', params: '', doc: 'Called once the game is lost (a script called lose()). The banner shows when it is done.', stub: '' },
   { name: 'onEvent', params: 'event', doc: 'Every event recorded - a move, a flip, an undo, a score: event.type and its fields (the Statistics tab lists them). Recorded, not undone.', stub: '' },
   { name: 'onOption', params: '{ name, value }', doc: 'The player changed an option (a choice on a page, or setOption). options.name is already the new value.', stub: '' },
+  { name: 'onChips', params: '{ from, to, value }', doc: 'A player moved chips by hand (chips.drag): from one stack to another, by their names, worth value. The stacks\' values are already new.', stub: '' },
 ];
 
 export const OBJECT_HOOKS: Record<ObjectKind, HookDoc[]> = {

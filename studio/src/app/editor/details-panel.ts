@@ -18,7 +18,7 @@ import type { ReachRoute } from '../../runtime/reach';
 // undo step - so these are plain dense controls bound to the store, not a
 // form with a submit.
 
-type ZoneNumber = 'x' | 'y' | 'repeat' | 'gapX' | 'gapY' | 'step' | 'maxSpread' | 'fanLast' | 'fanEvery' | 'radius' | 'rotation';
+type ZoneNumber = 'x' | 'y' | 'repeat' | 'gapX' | 'gapY' | 'step' | 'maxSpread' | 'fanLast' | 'fanEvery' | 'radius' | 'rotation' | 'scale';
 
 @Component({
   selector: 'app-details-panel',

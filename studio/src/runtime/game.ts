@@ -14,7 +14,7 @@ const ART_WAIT = 10_000;
 import type { ParticleDoc } from '../project/particles.js';
 import type { ChipsDoc } from '../project/chips.js';
 import type { ClipDoc } from '../project/animations.js';
-import { chipsApi } from './chips-api.js';
+import { type HandMove, chipsApi } from './chips-api.js';
 import { type GameEvent, type StatDoc, across, measure, showStat } from '../project/stats.js';
 import { type GameRecord, MAX_EVENTS, type RecordStore } from './records.js';
 import {
@@ -673,7 +673,10 @@ export function startGame(scene: SceneDoc, host: GameHost, seed = Math.floor(Mat
   }
 
   // #region The script API: every name a script can use
-  const pieceKit = chipsApi(board, { chips: host.chips, animations: host.animations }, (level, text) => host.log(level, text), () => random());
+  // Chips moved by hand are told to the scene's onChips - once its hooks exist.
+  let toldChips: ((move: HandMove) => void) | undefined;
+  const pieceKit = chipsApi(board, { chips: host.chips, animations: host.animations }, (level, text) => host.log(level, text), () => random(),
+    (move) => toldChips?.(move));
   const api: Record<string, unknown> = {
     ...pieceKit.api,
     game: undefined, // set below, once the game exists
@@ -1074,6 +1077,7 @@ export function startGame(scene: SceneDoc, host: GameHost, seed = Math.floor(Mat
   }
   /** The scene script's hook. */
   const call = (name: HookName, ...args: unknown[]): unknown => invoke(hooks[name], name, args);
+  toldChips = (move) => { void call('onChips', move); };
   /** An object's own hook. */
   const callObject = (key: string, name: string, ...args: unknown[]): unknown =>
     invoke(objectHooks[key]?.[name], `${objectNames.get(key) ?? key} · ${name}`, args);

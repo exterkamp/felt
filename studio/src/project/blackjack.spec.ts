@@ -116,9 +116,9 @@ describe('the Blackjack example', () => {
     const scene = blackjack().scenes[0];
     expect(scene.zones.filter((z) => z.id.startsWith('hand')).map((z) => z.repeat)).toEqual([4, 4, 4, 4, 4]);
     expect(scene.hud.filter((w) => w.kind === 'button' && w.dock === 'bottom').map((w) => w.name)).toEqual(
-      ['chip5', 'chip25', 'chip100', 'clearBets', 'rebet', 'deal', 'hit', 'stand', 'double', 'split', 'surrender', 'insure', 'noInsure']);
-    // Bet On, down the side: every spot reachable without finding it on the felt.
-    expect(scene.hud.filter((w) => w.kind === 'button' && w.dock === 'left').map((w) => w.name)).toEqual(['onMain', 'onPairs', 'onPlus3', 'onLadies', 'onBuster']);
+      ['rebet', 'deal', 'hit', 'stand', 'double', 'split', 'surrender', 'insure', 'noInsure']);
+    // Bets are dragged: no chip buttons.
+    expect(scene.hud.some((w) => w.dock === 'left')).toBe(false);
   });
 
   it('seats round a half circle facing the dealer, the outer seats nearer the top', () => {
@@ -129,8 +129,11 @@ describe('the Blackjack example', () => {
     expect(ys[0]).toBeLessThan(ys[1]!);
     expect(ys[1]).toBeLessThan(ys[2]!);
     // Every hand the same distance from the dealer.
-    const far = hands.map((z) => Math.hypot(z.x + 28 - 640, z.y - 10));
-    for (const d of far) expect(Math.abs(d - far[0]!)).toBeLessThan(2);
+    const far = hands.map((z) => Math.hypot(z.x + 28 * z.scale - 640, z.y - 10));
+    for (const d of [far[1]!, far[3]!, far[4]!]) expect(Math.abs(d - far[0]!)).toBeLessThan(2);
+    // Yours, nearest you: drawn larger, and a little further out.
+    expect(hands.map((z) => z.scale)).toEqual([1, 1, 1.4, 1, 1]);
+    expect(far[2]).toBeGreaterThan(far[0]!);
   });
 
   it('its buttons are hidden at the start, and stay so through a save and a load', () => {

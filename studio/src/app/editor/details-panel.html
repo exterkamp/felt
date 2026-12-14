@@ -84,6 +84,9 @@
           </select>
         </div>
       }
+      <label for="d-scale" title="Of the deck's size: 1 as the deck">Card Size</label>
+      <div class="val"><input id="d-scale" class="ue-input" type="number" min="0.5" max="2.5" step="0.05" [value]="z.scale" (input)="zoneNumber(z, 'scale', $event, 0.5, 2.5)" (change)="store.commit()" />
+        <span class="hint nowrap">× the deck's size - a player's own hand drawn larger</span></div>
       @if (z.kind === 'hand' || z.fan !== 'none') {
         <label for="d-step">{{ z.kind === 'hand' ? 'Step (°)' : 'Step' }}</label>
         <div class="val"><input id="d-step" class="ue-input" type="number" min="0" [value]="z.step" (input)="zoneNumber(z, 'step', $event, 0)" (change)="store.commit()" /></div>

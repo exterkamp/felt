@@ -58,3 +58,16 @@ describe('a flick, aimed (aimedAt)', () => {
     expect(aimedAt(card, { x: 0, y: -1200 }, places, 0)).toBeUndefined();
   });
 });
+
+describe('a zone drawn larger (scale)', () => {
+  const table = { cardSize: () => ({ width: 50, height: 70 }) } as unknown as Table;
+  it('is 1 by default, and its bounds are its cards at its size', () => {
+    const plain = new Pile(table, { id: 'a', x: 100, y: 100 }, 0);
+    expect(plain.scale).toBe(1);
+    expect(plain.bounds()).toEqual({ x: 75, y: 65, width: 50, height: 70 });
+    const near = new Pile(table, { id: 'b', x: 100, y: 100, scale: 1.4 }, 0);
+    expect(near.scale).toBe(1.4);
+    expect(near.bounds().width).toBeCloseTo(70);
+    expect(near.bounds().height).toBeCloseTo(98);
+  });
+});

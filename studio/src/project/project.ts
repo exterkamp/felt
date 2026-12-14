@@ -53,6 +53,8 @@ export interface ZoneDoc {
   fanLast: number;
   /** Piles: a gap only before every this-many cards - books of four, tricks - the rest squared; 0 or 1, every card. */
   fanEvery: number;
+  /** How big its cards are drawn, of the deck's size: a player's own hand larger, nearer them. 1 as the deck. */
+  scale: number;
   /** Whether it moves when the scene is mirrored (World Settings › Table › Mirrored): false keeps it where it is - Klondike's columns. */
   mirrors: boolean;
   /** Hands only: the radius of the arc, and which way it is turned, in degrees (0 = upright). */
@@ -677,7 +679,7 @@ export function newZone(scene: SceneDoc, kind: 'pile' | 'hand', x: number, y: nu
     id: freshZoneName(scene, kind), kind, x, y, repeat: 1, gapX: 70, gapY: 0,
     // A hand fans by angle: its step and spread are degrees round a grip `radius` below it.
     facing: kind === 'hand' ? 'up' : 'keep', drag: 'top', fan: 'none', step: kind === 'hand' ? 7 : 24,
-    maxSpread: kind === 'hand' ? 40 : 0, fanLast: 0, fanEvery: 0, mirrors: true, radius: 300, rotation: 0, owner: '', hidden: false,
+    maxSpread: kind === 'hand' ? 40 : 0, fanLast: 0, fanEvery: 0, scale: 1, mirrors: true, radius: 300, rotation: 0, owner: '', hidden: false,
     outline: kind === 'pile', label: '', accepts: '', canTake: '', script: '',
   };
 }
@@ -802,6 +804,7 @@ function readZone(raw: Record<string, unknown>): ZoneDoc {
     step: num(raw['step'], base.step), maxSpread: num(raw['maxSpread'], base.maxSpread),
     fanLast: Math.max(0, Math.min(52, Math.round(num(raw['fanLast'], 0)))),
     fanEvery: Math.max(0, Math.min(52, Math.round(num(raw['fanEvery'], 0)))),
+    scale: Math.max(0.5, Math.min(2.5, num(raw['scale'], 1))),
     mirrors: raw['mirrors'] !== false,
     radius: num(raw['radius'], base.radius), rotation: num(raw['rotation'], 0),
     owner: str(raw['owner'], ''), hidden: raw['hidden'] === true,

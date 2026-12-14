@@ -34,7 +34,7 @@ export const API_NAMES = [
   'chips', 'animate', 'fidget', 'allTimeLoaded',
 ] as const;
 
-export const HOOK_NAMES = ['setup', 'onTap', 'onMove', 'isWon', 'onWin', 'onTurn', 'onTurnEnd', 'onRound', 'onPhase', 'onPress', 'onOption', 'onEvent', 'onLose'] as const;
+export const HOOK_NAMES = ['setup', 'onTap', 'onMove', 'isWon', 'onWin', 'onTurn', 'onTurnEnd', 'onRound', 'onPhase', 'onPress', 'onOption', 'onEvent', 'onLose', 'onChips'] as const;
 export type HookName = (typeof HOOK_NAMES)[number];
 
 /**

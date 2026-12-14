@@ -1,7 +1,7 @@
 import { animatorOf } from '../scene/animator.js';
 import type { Board } from '../scene/board.js';
 import { throwCard } from '../play/flight.js';
-import { type ChipLayout, type ChipPlace, ChipSet, chipStackLayout, stackValue } from './chips.js';
+import { type ChipLayout, type ChipPlace, ChipSet, chipStackLayout, sortedChipLayout, stackValue } from './chips.js';
 import type { Region } from '../gl/atlas.js';
 import { writeRegion } from '../scene/node.js';
 import { chipHit, chipViewOf, riseOf } from './chip-view.js';
@@ -145,6 +145,19 @@ export interface ChipStackOptions extends Omit<ChipLayout, 'diameter'> {
    * each lies where it fell, a stack of its own. Default false.
    */
   sticky?: boolean;
+  /**
+   * How big its chips are drawn, of the pieces' size: a player's own bank and
+   * spots drawn larger, nearer them, than the rest of the table's. Chips
+   * flying in grow or shrink to it on the way, and are set in their places
+   * rather than dropped under the physics. Default 1.
+   */
+  scale?: number;
+  /**
+   * Sorted as a player keeps their chips: a column for each value, highest on
+   * the left, and the chips in order by value whatever order they come in - so
+   * the top chip of a column is one chip of that value to pick up. Default false.
+   */
+  sorted?: boolean;
 }
 
 /** A hash of a string, for a stack's seed. */
@@ -165,6 +178,10 @@ export class ChipStack {
   /** Bottom first. Changed by the pieces' moves; read it, do not edit it. */
   readonly chips: Chip[] = [];
   readonly layoutOptions: ChipLayout;
+  /** How big its chips are drawn, of the pieces' size (`ChipStackOptions.scale`). */
+  readonly scale: number;
+  /** A column for each value (`ChipStackOptions.sorted`). */
+  readonly sorted: boolean;
 
   constructor(readonly host: StackHost, options: ChipStackOptions & { id: string }) {
     this.id = options.id;
@@ -172,11 +189,13 @@ export class ChipStack {
     this.sticky = options.sticky ?? false;
     this._x = options.x;
     this._y = options.y;
+    this.scale = options.scale && options.scale > 0 ? options.scale : 1;
+    this.sorted = options.sorted ?? false;
     this.layoutOptions = {
-      diameter: host.diameter,
+      diameter: host.diameter * this.scale,
       perColumn: options.perColumn,
       messy: options.messy,
-      thickness: options.thickness ?? host.thickness ?? host.diameter * CHIP_THICKNESS,
+      thickness: (options.thickness ?? host.thickness ?? host.diameter * CHIP_THICKNESS) * this.scale,
       seed: options.seed ?? seedOf(options.id),
     };
     for (const value of options.chips ?? []) this.adopt(host.chip(value));
@@ -196,10 +215,25 @@ export class ChipStack {
 
   /** Where chip `index` of it sits, on the board. */
   place(index: number): ChipPlace {
-    // The layout of one chip depends only on its index, so ask for it alone.
-    const all = chipStackLayout(index + 1, this.layoutOptions);
-    const p = all[index];
+    // Unsorted, the layout of one chip depends only on its index, so ask for it alone.
+    const p = this.sorted ? this.places()[index] : chipStackLayout(index + 1, this.layoutOptions)[index];
     return { ...p, x: this._x + p.x, y: this._y + p.y };
+  }
+
+  /** Where every chip sits, from the stack's base. */
+  private places(): ChipPlace[] {
+    return this.sorted ? sortedChipLayout(this.values, this.layoutOptions) : chipStackLayout(this.chips.length, this.layoutOptions);
+  }
+
+  /** The chips of chip `index`'s column, as [first, end): it and the chips on it are `chips.slice(index, end)`. */
+  columnOf(index: number): [number, number] {
+    const places = this.places();
+    const column = places[index]?.column ?? 0;
+    let first = index;
+    let end = index;
+    while (first > 0 && places[first - 1].column === column) first--;
+    while (end < places.length && places[end].column === column) end++;
+    return [first, end];
   }
 
   /** The depth chip `index` is drawn at: stacks nearer the bottom of the board in front. */
@@ -221,9 +255,11 @@ export class ChipStack {
   layout(duration = 0): void {
     const board = this.host.board;
     const animator = animatorOf(board);
-    const places = chipStackLayout(this.chips.length, this.layoutOptions);
+    const places = this.places();
     this.chips.forEach((chip, i) => {
       if (animator.busy(chip, 'move') || chip.loose) return;
+      chip.scaleX = this.scale;
+      chip.scaleY = this.scale;
       // Where it fell, until squared up.
       if (chip.lying) {
         chip.depth = this.depthOf(i);
@@ -267,21 +303,29 @@ export class ChipStack {
    * above it, and any columns beside it.
    */
   contains(at: { x: number; y: number }, slack = 0): boolean {
-    const d = this.host.diameter;
+    const d = this.host.diameter * this.scale;
     const r = d / 2 + slack;
     const per = this.layoutOptions.perColumn ?? 20;
-    const columns = Math.max(1, Math.ceil(this.chips.length / per));
+    const places = this.places();
+    const columns = Math.max(1, ...places.map((p) => p.column + 1));
+    const rows = Math.max(0, ...places.map((p) => p.row + 1));
     const thickness = this.layoutOptions.thickness ?? hostThickness(this.host, d);
-    const height = riseOf(Math.min(this.chips.length, per) * thickness, chipViewOf(this.host.board).elevation);
+    const height = riseOf(Math.min(rows, per) * thickness, chipViewOf(this.host.board).elevation);
     const right = (columns - 1) * d * 1.12;
     return at.x >= this._x - r && at.x <= this._x + right + r && at.y >= this._y - height - r && at.y <= this._y + r;
   }
 
   /** @internal Takes a chip in at the top, from anywhere, without moving it. */
-  adopt(chip: Chip, index = this.chips.length): void {
+  adopt(chip: Chip, index?: number): void {
     chip.stack?.release(chip);
     chip.stack = this;
-    this.chips.splice(index, 0, chip);
+    // Sorted, it goes after the last chip worth as much or more: highest first, bottom up.
+    let at = index ?? this.chips.length;
+    if (index === undefined && this.sorted) {
+      at = 0;
+      while (at < this.chips.length && this.chips[at].value >= chip.value) at++;
+    }
+    this.chips.splice(at, 0, chip);
   }
 
   /** @internal Lets a chip go, without moving it. */

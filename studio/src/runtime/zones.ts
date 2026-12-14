@@ -29,7 +29,7 @@ export function buildZones(table: Table, scene: SceneDoc,
   for (const doc of scene.zones) {
     const made = instanceIds(doc).map((id, i) => {
       const { x, y } = instanceAt(doc, i);
-      const shared = { id, x, y, step: doc.step, maxSpread: doc.maxSpread > 0 ? doc.maxSpread : undefined,
+      const shared = { id, x, y, scale: doc.scale, step: doc.step, maxSpread: doc.maxSpread > 0 ? doc.maxSpread : undefined,
         ...zoneRules(doc), ...rules?.(doc, i) };
       return doc.kind === 'hand'
         ? table.hand({ ...shared, radius: doc.radius, facing: doc.rotation })

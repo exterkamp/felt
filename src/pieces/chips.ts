@@ -297,6 +297,29 @@ export function chipStackLayout(count: number, layout: ChipLayout = {}): ChipPla
 }
 
 /**
+ * Where every chip of a sorted stack sits (`ChipStackOptions.sorted`), its
+ * chips' values given bottom first and highest first: a column for each
+ * value - more than one for more than `perColumn` of it - left to right.
+ */
+export function sortedChipLayout(values: readonly number[], layout: ChipLayout = {}): ChipPlace[] {
+  const d = layout.diameter ?? 40;
+  const per = Math.max(1, layout.perColumn ?? 20);
+  // Each column laid out as a stack of its own, its own mess, then moved over to its place.
+  const columns: ChipPlace[][] = [];
+  const out: ChipPlace[] = [];
+  let column = -1;
+  let row = per;
+  values.forEach((value, i) => {
+    if (i === 0 || value !== values[i - 1] || row >= per) { column++; row = 0; }
+    columns[column] ??= chipStackLayout(per, { ...layout, perColumn: per, seed: (layout.seed ?? 0) + column * 977 });
+    const p = columns[column][row];
+    out.push({ ...p, x: p.x + column * d * 1.12 + 0, column, row });
+    row++;
+  });
+  return out;
+}
+
+/**
  * A set of denominations: their looks by value, and the arithmetic over
  * them. One per game; `CASINO_CHIPS` by default.
  */

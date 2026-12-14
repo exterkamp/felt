@@ -1325,7 +1325,7 @@ await sleep(2500);
 await shot('14-blackjack-deck');
 // The layout: the felt's designs and the screen over it.
 await evaluate(`window.hudButton = (text) => [...document.querySelectorAll('.felt-hud__button')].find((b) => b.textContent.trim() === text)`);
-check(await until(`document.querySelectorAll('.felt-hud.edit .felt-hud__w').length === 23`, 3000), 'the editor shows the screen\'s twenty-three widgets over the viewport');
+check(await until(`document.querySelectorAll('.felt-hud.edit .felt-hud__w').length === 14`, 3000), 'the editor shows the screen\'s fourteen widgets over the viewport');
 check(await evaluate(`parseFloat(getComputedStyle(document.querySelector('app-scene-viewport .stage')).paddingTop) > 20`), 'laid out around the table: the stage keeps room for the top row');
 check(await evaluate(`__editor.store.scene().labels.filter((l) => l.kind === 'text' && l.arc).length === 3`), 'the rules are printed round the table in curves: the pay, insurance, the dealer\'s rule');
 await evaluate(`document.querySelector('.felt-hud__stat').click()`);
@@ -1353,15 +1353,6 @@ await shot('14a-blackjack-layout');
 
 await clickText('Play', '.toolbar button');
 const bg = `__editor.viewport().session().game`;
-/** A tap on the board in play, at a board point: on its own canvas, whatever other boards the page shows. */
-const tapTable = async (bx, by) => {
-  const at = await evaluate(`(() => { const b = __editor.viewport().board; const r = b.canvas.getBoundingClientRect();
-    return { x: r.left + ${bx} / b.width * r.width, y: r.top + ${by} / b.height * r.height }; })()`);
-  await mouse('mouseMoved', at.x, at.y);
-  await mouse('mousePressed', at.x, at.y);
-  await sleep(40);
-  await mouse('mouseReleased', at.x, at.y);
-};
 const bjShown = (text) => `!!hudButton(${JSON.stringify(text)}) && !!hudButton(${JSON.stringify(text)}).offsetParent && !hudButton(${JSON.stringify(text)}).disabled`;
 /** A button that can be pressed now - on the screen or a page open over it - by its words. */
 const pressable = (text) => `[...document.querySelectorAll('.felt-hud__button')].find((b) => b.textContent.trim() === ${JSON.stringify(text)} && b.offsetParent && !b.disabled)`;
@@ -1380,21 +1371,56 @@ await sleep(300);
 await shot('15a-blackjack-options');
 await press('Done');
 await press('Play');
-check(await until(`${bjShown('Deal')} && ${bjWorth('main0')} > 0 && ${bjWorth('main4')} > 0`, 60000),
-  'the computers bet first - chips from their banks onto their spots - and then it is yours to bet: Deal');
+check(await until(`${bjShown('Deal')}`, 60000), 'bets open: Deal, and no chip buttons - bets are dragged');
+check(await evaluate(`!hudButton('+5') && !hudButton('Clear') && ![0, 1, 3, 4].every((i) => (${bg}.chips.get('main' + i)?.value ?? 0) > 0)`), 'the computers are still betting as yours open: everyone bets at once');
+check(await until(`${bjWorth('main0')} > 0 && ${bjWorth('main4')} > 0`, 30000), 'and they bet alongside you: chips from their banks onto their spots');
 check(await evaluate(`${bg}.zones.shoe.size === 312 && ${bjWorth('bank2')} === 1000 && ${bjWorth('rack')} > 5000`), 'a six-pack shoe, a bank of 1000 in chips, the house\'s rack');
-// A bet: +25 and +5 on the main bet; a side bet's name tapped, and +5 on it.
-await evaluate(`hudButton('+25').click()`);
-await evaluate(`hudButton('+5').click()`);
-const pairsAt = await evaluate(`(() => { const l = __editor.store.scene().labels.find((x) => x.name === 'pickPairs'); return { x: l.x, y: l.y }; })()`);
-// Tapped until the table says so: a tap in a busy headless browser is sometimes lost before the page sees it.
-for (let i = 0; i < 3 && !await evaluate(`/Perfect Pairs/.test(document.querySelector('output.status')?.textContent ?? '')`); i++) {
-  await tapTable(pairsAt.x, pairsAt.y);
-  await until(`/Perfect Pairs/.test(document.querySelector('output.status')?.textContent ?? '')`, 3000);
-}
-await evaluate(`hudButton('+5').click()`);
+/** A board point on the screen, on the viewport's own canvas. */
+const onScreen = (bx, by) => evaluate(`(() => { const b = __editor.viewport().board; const r = b.canvas.getBoundingClientRect();
+  return { x: r.left + ${bx} / b.width * r.width, y: r.top + ${by} / b.height * r.height }; })()`);
+/** Drags the top chip of a column off one of your stacks onto another, by hand - tried again if the browser lost it. */
+const dragChip = async (from, value, to) => {
+  for (let tries = 0; tries < 3; tries++) {
+    const was = await evaluate(bjWorth(to));
+    const grip = await evaluate(`(() => { const s = ${bg}.chips.get(${JSON.stringify(from)}); const i = ${value} ? s.values.lastIndexOf(${value}) : s.count - 1; if (i < 0) return null;
+      const c = s.chips[i]; let at = null; for (let dy = 0; dy < 140; dy += 2) if (c.hitTest(c.x, c.y - dy)) at = { x: c.x, y: c.y - dy }; return at; })()`);
+    const target = await evaluate(`(() => { const s = ${bg}.chips.get(${JSON.stringify(to)}); return { x: s.x + (s.sorted ? 60 : 0), y: s.y - 6 }; })()`);
+    if (!grip) return false;
+    const a = await onScreen(grip.x, grip.y), b = await onScreen(target.x, target.y);
+    await mouse('mouseMoved', a.x, a.y);
+    await mouse('mousePressed', a.x, a.y);
+    for (let k = 1; k <= 10; k++) { await mouse('mouseMoved', a.x + (b.x - a.x) * k / 10, a.y + (b.y - a.y) * k / 10); await sleep(25); }
+    await sleep(120);
+    await mouse('mouseReleased', b.x, b.y);
+    // Landed before the next: a chip still in the air cannot be picked up.
+    if (await until(`${bjWorth(to)} !== ${was}`, 2500)) { await sleep(700); return true; }
+  }
+  return false;
+};
+check(await evaluate(`JSON.stringify(${bg}.chips.get('bank2').values) === JSON.stringify([...${bg}.chips.get('bank2').values].sort((a, b) => b - a)) && ${bg}.chips.get('bank2').scale > 1`),
+  'your bank is drawn larger and sorted, a column a colour: the top of each is one chip to drag');
+// A bet, by hand: a 25 and a 5 onto the main bet, a 5 onto Perfect Pairs.
+await dragChip('bank2', 25, 'main2');
+await dragChip('bank2', 5, 'main2');
+await dragChip('bank2', 5, 'pairs2');
 check(await until(`${bjWorth('main2')} === 30 && ${bjWorth('pairs2')} === 5 && ${bjWorth('bank2')} === 965 && ${bg}.state.inPlay === 35`, 5000),
-  'chips pressed go to the spot picked: 30 on the main bet, 5 on Perfect Pairs (tapped by its name), 965 left');
+  'chips dragged from your bank are your bets: 30 on the main bet, 5 on Perfect Pairs, 965 left');
+check(await evaluate(`/Perfect Pairs: 5/.test(document.querySelector('output.status')?.textContent ?? '')`), 'and the table says what is on each spot as it lands');
+// One taken back: dragged off Perfect Pairs into your bank; and put down again.
+await dragChip('pairs2', 0, 'bank2');
+check(await until(`${bjWorth('pairs2')} === 0 && ${bjWorth('bank2')} === 970`, 5000), 'a bet dragged off its spot into your bank is taken back');
+await dragChip('bank2', 5, 'pairs2');
+await until(`${bjWorth('pairs2')} === 5`, 5000);
+// A chip let go on bare felt goes home: chips go only where bets go.
+{
+  const grip = await evaluate(`(() => { const s = ${bg}.chips.get('bank2'); const c = s.chips[s.values.lastIndexOf(5)]; let at = null; for (let dy = 0; dy < 140; dy += 2) if (c.hitTest(c.x, c.y - dy)) at = { x: c.x, y: c.y - dy }; return at; })()`);
+  const a = await onScreen(grip.x, grip.y), b = await onScreen(grip.x + 260, grip.y - 260);
+  await mouse('mouseMoved', a.x, a.y); await mouse('mousePressed', a.x, a.y);
+  for (let k = 1; k <= 8; k++) { await mouse('mouseMoved', a.x + (b.x - a.x) * k / 8, a.y + (b.y - a.y) * k / 8); await sleep(25); }
+  await mouse('mouseReleased', b.x, b.y);
+  await sleep(700);
+  check(await evaluate(`${bjWorth('bank2')} === 965 && !Object.keys(${bg}.chips.stacks).some((n) => n.startsWith('stack-'))`), 'a chip let go on bare felt goes back to your bank');
+}
 await shot('15-blackjack-bets');
 // The shoe stacked for a pair of eights against a dealer ace: Perfect Pairs, insurance, a split.
 const stackShoe = (draws) => evaluate(`(async () => { const g = ${bg}; const shoe = g.zones.shoe;
@@ -1435,15 +1461,9 @@ check(await until(`${bjShown('Deal')} && ${bjWorth('main2')} === 0 && ${bjWorth(
   'both hands stood: the rest play, the dealer draws, the hands are settled and the chips go home');
 await shot('16b-blackjack-settled');
 // A dealer blackjack, insured: the insurance pays 2 to 1, the main bet is lost - and you are where you began.
-await evaluate(`hudButton('Clear').click()`);
 await until(`${bjWorth('main2')} === 0 && ${bjWorth('pairs2')} === 0`, 5000);
-const tappedMain = await evaluate(`(() => { const l = __editor.store.scene().labels.find((x) => x.name === 'pickMain'); return { x: l.x, y: l.y }; })()`);
-for (let i = 0; i < 3 && !await evaluate(`/your main bet/.test(document.querySelector('output.status')?.textContent ?? '')`); i++) {
-  await tapTable(tappedMain.x, tappedMain.y);
-  await until(`/your main bet/.test(document.querySelector('output.status')?.textContent ?? '')`, 3000);
-}
-await evaluate(`hudButton('+25').click()`);
-await evaluate(`hudButton('+5').click()`);
+await dragChip('bank2', 25, 'main2');
+await dragChip('bank2', 5, 'main2');
 await until(`${bjWorth('main2')} === 30`, 5000);
 const bankBefore = await evaluate(`${bjWorth('bank2')} + ${bjWorth('main2')}`);
 await stackShoe([null, null, ['10', 'hearts'], null, null, ['A', 'spades'], null, null, ['9', 'clubs'], null, null, ['K', 'spades']]);
@@ -1471,13 +1491,13 @@ await press('Menu');
 await press('Start Fresh…');
 await press('Start Fresh');
 check(await until(`${bjShown('Deal')} && ${bjWorth('bank2')} === 1000 && ${bg}.state.hand === 1`, 60000), 'Start Fresh: dealt anew, with a stake of 1000 again');
-// High rollers: the chip buttons go up with the limits.
+// High rollers: the limits go up, from the next hand.
 await press('Menu');
 await press('Options');
 await press('High rollers · 25 to 2500');
 await press('Done');
 await press('Back to the Table');
-check(await until(`!!${pressable('+25')} && !!${pressable('+100')} && !!${pressable('+500')}`, 20000), 'High rollers: the chip buttons are +25, +100 and +500 at once, between hands');
+check(await until(`/new limits/.test(document.querySelector('output.status')?.textContent ?? '')`, 20000), 'High rollers: the new limits are on from the next hand');
 await press('Menu');
 await press('Options');
 await press('Low stakes · 5 to 500');

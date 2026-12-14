@@ -63,6 +63,12 @@ export interface ZoneRules {
   canTake?: CanTake;
   /** Whether cards may be dropped (or flicked) here. Default: anything. */
   accepts?: Accepts;
+  /**
+   * How big its cards are drawn, of the table's card size: a player's own
+   * hand drawn larger, nearer them. Cards flying in grow or shrink to it on
+   * the way. Its steps and fans are as given, not scaled. Default 1.
+   */
+  scale?: number;
 }
 
 export interface PileOptions extends ZoneRules {
@@ -266,6 +272,8 @@ export abstract class Zone {
   /** The top card's data, for rules. */
   get topCard(): Card | undefined { return this.top?.card; }
   get faceUp(): boolean | undefined { return this.rules.faceUp; }
+  /** How big its cards are drawn (`ZoneRules.scale`). */
+  get scale(): number { return this.rules.scale && this.rules.scale > 0 ? this.rules.scale : 1; }
 
   /** Where the next card to land would sit. */
   next(): Place {
@@ -275,7 +283,8 @@ export abstract class Zone {
 
   /** The area a card dropped on this zone lands on: its cards, and the next place. */
   bounds(): Rect {
-    const size = this.table.cardSize();
+    const base = this.table.cardSize();
+    const size = { width: base.width * this.scale, height: base.height * this.scale };
     const rects = this.places(this.list.length + 1).map((p) => cardRect(p, size));
     const left = Math.min(...rects.map((r) => r.x));
     const top = Math.min(...rects.map((r) => r.y));
@@ -325,6 +334,7 @@ export abstract class Zone {
     const kept = except.map((c) => this.table.depthFor(c));
     layPlaces(this.table.board, this.list, this.places(this.list.length), stackDepths(this, this.list.length),
       { base: this.base, duration, except });
+    for (const card of this.list) if (!except.includes(card)) { card.scaleX = this.scale; card.scaleY = this.scale; }
     except.forEach((c, i) => { c.depth = kept[i]; });
   }
 }
@@ -644,9 +654,12 @@ export class Table {
         animatorOf(this.board).stop(card, 'move');
         card.setPosition(place.x, place.y);
         card.angle = place.angle;
+        card.scaleX = to.scale;
+        card.scaleY = to.scale;
       } else {
+        // Growing or shrinking on the way, to the size the zone draws its cards.
         await throwCard(this.board, card, { x: place.x, y: place.y, angle: place.angle },
-          { ...throws, delay: (throws.delay ?? 0) + (options.together ? 0 : i * 30) });
+          { ...throws, settleScale: to.scale, delay: (throws.delay ?? 0) + (options.together ? 0 : i * 30) });
       }
       // Taken over by a later move: that one finishes the job.
       if (this.moving.get(card) !== token) return;

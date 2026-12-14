@@ -533,15 +533,22 @@ are the parts), a chip, a zone (its cards) or a card; and
 until its handle is `stop()`ped - the computer players waiting their turn.
 Chips are not undone, and a new game clears them (`src/runtime/chips-api.ts`).
 `chips.drag(['bank2', 'main2'], { throw: false })` says which stacks a player
-may move chips between by hand (none: `false`); `chips.add('rack', { value })`
-puts new chips on a stack - the house filling its rack, a player buying in.
+may move chips between by hand (none: `false`) - chips let go anywhere else
+go back where they came from - and the scene's `onChips({ from, to, value })`
+hears every such move. `chips.add('rack', { value })` puts new chips on a
+stack - the house filling its rack, a player buying in. A stack's
+`{ scale: 1.4 }` draws its chips larger, and `{ sorted: true }` keeps a column
+a colour, as a player does, so the top of each is one chip to drag; a zone's
+Card Size (Details) draws its cards larger - a player's own seat, nearest them.
 The **Blackjack** example is a whole table on it: you and four computer
 players - one by the book, one wild, one timid, one by gut - every bet in
 chips: a main bet and Perfect Pairs, 21+3, Lucky Ladies and Buster side bets,
 insurance and even money, doubling, splitting to four hands (aces once),
-late surrender; blackjack 3 to 2, the dealer standing on all 17s. Bet by
-dragging chips onto a spot, or by tapping a spot's name and pressing +5,
-+25, +100. The computers fidget with their chips while you decide. Its rules
+late surrender; blackjack 3 to 2, the dealer standing on all 17s. Your seat
+is drawn larger than the rest. Bets open for the whole table at once: you
+drag chips from your sorted bank onto your spots (and back off them) while
+the computers bet theirs; Rebet puts last hand's bets down again and Deal
+closes betting. The computers fidget with their chips while you decide. Its rules
 - totals, the side bets' paytables, basic strategy - are a region of plain
 functions at the top of its script, tested on their own
 (`project/blackjack.spec.ts`).

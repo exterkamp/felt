@@ -26,6 +26,8 @@ const SIDE_CAPTION: Record<(typeof SIDES)[number], string> = { pairs: 'PAIRS', p
 
 interface Point { x: number; y: number }
 interface SeatAt {
+  /** How big this seat's cards, chips and circles are drawn: yours larger, nearest you. */
+  near: number;
   x: number; hand: Point; result: Point; main: Point; mainLabel: Point; ins: Point; splits: Point[]; bank: Point; toys: Point; name: Point;
   pairs: Point; plus3: Point; ladies: Point; buster: Point;
   /** Where each side bet's caption is: just outside its circle, away from the dealer. */
@@ -39,6 +41,8 @@ const around = (deg: number, r: number): Point => {
   const a = (deg * Math.PI) / 180;
   return { x: Math.round(HUB.x + Math.sin(a) * r), y: Math.round(HUB.y + Math.cos(a) * r) };
 };
+/** Your seat, drawn larger than the rest: your cards and chips, big enough to pick up and drag. */
+const NEAR = 1.4;
 /** The rings of the felt, out from the dealer. */
 const RING = { pays: 262, insIn: 288, insOut: 326, ins: 307, rule: 350, hand: 428, main: 568, bank: 708 };
 
@@ -50,27 +54,31 @@ const RING = { pays: 262, insIn: 288, insOut: 326, ins: 307, rule: 350, hand: 42
  */
 function seatsAt(): SeatAt[] {
   return [-50, -25, 0, 25, 50].map((deg) => {
+    // Yours, in the middle: larger, and set a little further out to make room.
+    const k = deg === 0 ? NEAR : 1;
     const a = (deg * Math.PI) / 180;
     const out = { x: Math.sin(a), y: Math.cos(a) };
     const along = { x: Math.cos(a), y: -Math.sin(a) };
     const from = (p: Point, sideways: number, outward: number) =>
-      ({ x: Math.round(p.x + along.x * sideways + out.x * outward), y: Math.round(p.y + along.y * sideways + out.y * outward) });
-    const at = around(deg, RING.hand);
-    const hand = { x: at.x - 28, y: at.y };
-    const main = around(deg, RING.main);
+      ({ x: Math.round(p.x + (along.x * sideways + out.x * outward) * k), y: Math.round(p.y + (along.y * sideways + out.y * outward) * k) });
+    const at = around(deg, k > 1 ? 462 : RING.hand);
+    const hand = { x: Math.round(at.x - 28 * k), y: at.y };
+    const main = around(deg, k > 1 ? 626 : RING.main);
     const sides = { pairs: from(main, -66, -8), plus3: from(main, 66, -8), ladies: from(main, -40, 56), buster: from(main, 40, 56) };
-    const bank = around(deg, RING.bank);
+    // Your bank is sorted, a column a colour, laid out rightwards from its first: centred under your spots.
+    const bank = k > 1 ? { x: Math.round(HUB.x - 2.5 * 40 * k * 1.12), y: 812 } : around(deg, RING.bank);
     return {
+      near: k,
       // The hand's total just under its cards, whichever way the seat faces.
-      x: main.x, hand, result: { x: at.x, y: at.y + 70 }, main, mainLabel: main,
+      x: main.x, hand, result: { x: at.x, y: Math.round(at.y + 70 * k) }, main, mainLabel: main,
       // Insurance goes on the band, a little toward the middle - clear of the cards.
       ins: around(deg * 0.8, RING.ins),
-      splits: [1, 2, 3].map((k) => ({ x: hand.x - 64, y: hand.y + k * 30 })),
+      splits: [1, 2, 3].map((n) => ({ x: Math.round(hand.x - 64 * k), y: Math.round(hand.y + n * 30 * k) })),
       ...sides,
       // Each spot's name printed in its circle, as on a casino's felt: the chips cover it.
       captions: sides,
       // A computer player's toys go beside its bank, toward the table's edge.
-      bank, toys: from(bank, deg > 0 ? 96 : -96, -14), name: { x: bank.x, y: bank.y + 54 },
+      bank, toys: from(bank, deg > 0 ? 96 : -96, -14), name: k > 1 ? { x: bank.x - 80, y: bank.y - 10 } : { x: bank.x, y: bank.y + 54 },
     };
   });
 }
@@ -84,9 +92,10 @@ const PLAN = {
 const SCRIPT = String.raw`// Blackjack at a full table: four computer players and you, against the
 // dealer, from a six-pack shoe (Outliner › Decks: three red packs, three blue).
 //
-// Every bet is chips (the Chips tab). Drag them from your bank onto a spot -
-// or choose a spot (tap it, or its name, or a Bet On button down the side),
-// and press +5, +25 or +100. The big circle is
+// Every bet is chips (the Chips tab), dragged by hand: bets open for the whole
+// table at once, and you drag chips from your bank - sorted, a column a colour,
+// drawn larger, nearest you - onto your spots, and back off them. Rebet puts
+// last hand's bets down again; Deal closes betting. The big circle is
 // the main bet (5 to 500); the four small ones are side bets (up to 100):
 //   PAIRS   Perfect Pairs - your first two cards a pair.
 //   21+3    your first two and the dealer's up card, as a poker hand.
@@ -253,13 +262,12 @@ const SIDES = ['pairs', 'plus3', 'ladies', 'buster'];
 const SPOT_NAME = { main: 'your main bet', pairs: 'Perfect Pairs', plus3: '21+3', ladies: 'Lucky Ladies', buster: 'Buster' };
 /** The table's limits, from the player's options (the Options page): read at each round's bets. */
 const LIMITS = {
-  low: { min: 5, max: 500, side: 100, chips: [5, 25, 100], bank: 1 },
-  high: { min: 25, max: 2500, side: 500, chips: [25, 100, 500], bank: 5 },
+  low: { min: 5, max: 500, side: 100, bank: 1 },
+  high: { min: 25, max: 2500, side: 500, bank: 5 },
 };
 let MIN_BET = 5;
 let MAX_BET = 500;
 let MAX_SIDE = 100;
-let CHIP_BUTTONS = [5, 25, 100];
 /** Who sits with you, from the options - read as a game starts. */
 const COMPANY = { full: [0, 1, 3, 4], two: [1, 3], none: [] };
 let seated = new Set([0, 1, 2, 3, 4]);
@@ -273,8 +281,6 @@ function applyLimits() {
   MIN_BET = l.min;
   MAX_BET = l.max;
   MAX_SIDE = l.side;
-  CHIP_BUTTONS = l.chips;
-  [chip5, chip25, chip100].forEach((b, k) => { b.text = '+' + l.chips[k]; });
   SPOT_NAME.main = 'your main bet (' + MIN_BET + ' to ' + MAX_BET + ')';
   limitsSign.text = 'BETS ' + MIN_BET + ' TO ' + MAX_BET + '\nSIDE BETS TO ' + MAX_SIDE;
 }
@@ -287,12 +293,7 @@ const TOYS = [5, 5, 5, 5, 5, 5, 5, 5];
 const hands = [hand0, hand1, hand2, hand3, hand4];
 const results = [res0, res1, res2, res3, res4];
 const names = [who0, who1, who2, who3, who4];
-const picks = { main: pickMain, pairs: pickPairs, plus3: pickPlus3, ladies: pickLadies, buster: pickBuster };
-const rings = { main: ringMain, pairs: ringPairs, plus3: ringPlus3, ladies: ringLadies, buster: ringBuster };
-/** The Bet On buttons, beside the table: the spot your chips go on, chosen without finding it on the felt. */
-const spotButtons = { main: onMain, pairs: onPairs, plus3: onPlus3, ladies: onLadies, buster: onBuster };
-const SPOT_BUTTON = { main: 'Bet', pairs: 'Pairs', plus3: '21+3', ladies: 'Ladies', buster: 'Buster' };
-const GROUPS = { bet: [chip5, chip25, chip100, clearBets, rebet, deal, ...Object.values(spotButtons)], play: [hit, stand, double, split, surrender], insure: [insure, noInsure] };
+const GROUPS = { bet: [rebet, deal], play: [hit, stand, double, split, surrender], insure: [insure, noInsure] };
 
 const cardOf = (c) => ({ rank: rank(c), suit: c.card.suit });
 const cardsIn = (zone) => zone.cards.map(cardOf);
@@ -316,7 +317,6 @@ const spotsOf = (i) => ['main' + i, 'ins' + i, 'split' + i + '_1', 'split' + i +
 let ticket = { live: false };
 /** What the player's next press answers. */
 let answer = null;
-let picked = 'main';
 let lastBets = null;
 let fidgets = [];
 /** Each seat's hands this round - { zone, bet, done, split, splitAces, doubled, surrendered, natural } - or null, sitting out. */
@@ -354,21 +354,22 @@ async function setup() {
     names[i].text = seated.has(i) ? PLAYERS[i].name : '';
     results[i].text = '';
     if (!seated.has(i)) return;
-    chips.stack(bankOf(i), { x: s.bank.x, y: s.bank.y, chips: i === HUMAN ? chipsFor(stake) : theirs, perColumn: 14, messy: 0.3 });
+    // Yours larger, and sorted as a player keeps chips - a column a colour - so the top of each is one chip to drag.
+    const own = i === HUMAN ? { scale: s.near, sorted: true, perColumn: 12, messy: 0.15 } : { perColumn: 14, messy: 0.3 };
+    chips.stack(bankOf(i), { x: s.bank.x, y: s.bank.y, chips: i === HUMAN ? chipsFor(stake) : theirs, ...own });
     if (i !== HUMAN) chips.stack('toys' + i, { x: s.toys.x, y: s.toys.y, chips: TOYS, messy: 0.25 });
-    chips.stack('main' + i, { x: s.main.x, y: s.main.y, messy: 0.15 });
-    chips.stack('ins' + i, { x: s.ins.x, y: s.ins.y, messy: 0.15 });
-    s.splits.forEach((at, k) => chips.stack('split' + i + '_' + (k + 1), { x: at.x, y: at.y, messy: 0.15 }));
-    for (const side of SIDES) chips.stack(side + i, { x: s[side].x, y: s[side].y, messy: 0.15 });
+    const spot = { messy: 0.15, scale: s.near };
+    chips.stack('main' + i, { x: s.main.x, y: s.main.y, ...spot });
+    chips.stack('ins' + i, { x: s.ins.x, y: s.ins.y, ...spot });
+    s.splits.forEach((at, k) => chips.stack('split' + i + '_' + (k + 1), { x: at.x, y: at.y, ...spot }));
+    for (const side of SIDES) chips.stack(side + i, { x: s[side].x, y: s[side].y, ...spot });
     names[i].color = '${CREAM}';
   });
-  // Your chips are yours to move: your bank and your spots, set down by hand, never thrown.
-  chips.drag([bankOf(HUMAN)].concat(spotsOf(HUMAN)), { throw: false });
+  // Nothing moves by hand until bets open.
+  chips.drag(false);
   dealerTotal.text = '';
   state.hand = 0;
-  picked = 'main';
   lastBets = null;
-  showPick();
   tally();
   showButtons(null);
   void run(t);
@@ -408,38 +409,27 @@ function press(what) {
   if (a) a(what);
 }
 
-/** A spot chosen - tapped on the felt, or its Bet On button: chips pressed for go there. */
-function pick(spot) {
-  picked = spot;
-  showPick();
-  if (phase === 'bet') say('Chips go on ' + SPOT_NAME[spot] + '.');
-}
-function showPick() {
-  for (const [spot, label] of Object.entries(picks)) label.color = spot === picked ? '${GOLD}' : '${FAINT}';
-  for (const [spot, ring] of Object.entries(rings)) ring.color = spot === picked ? '${GOLD}' : '${FAINT}';
-  for (const [spot, b] of Object.entries(spotButtons)) b.text = (spot === picked ? '▸ ' : '') + SPOT_BUTTON[spot];
-}
+/** Your stacks a hand may move chips between, while bets are open: your bank, your main bet and your side bets. */
+const yourSpots = () => [bankOf(HUMAN), 'main' + HUMAN].concat(SIDES.map((s) => s + HUMAN));
 
-/** The chip buttons, by place: +5, +25, +100 at the low limits, +25, +100, +500 at the high. */
-function addChipAt(k) {
-  addChip(CHIP_BUTTONS[k]);
-}
-
-/** A chip of a value from your bank onto the spot picked. */
-function addChip(value) {
+/**
+ * Chips you dragged: onto a spot, a bet - held to the table's limits, what is over going back; off a
+ * spot into your bank, a bet taken back.
+ */
+function onChips({ to }) {
   if (phase !== 'bet') return;
-  const to = picked + HUMAN;
-  const most = picked === 'main' ? MAX_BET : MAX_SIDE;
-  if (worth(to) + value > most) { say(SPOT_NAME[picked] + ' is at most ' + most + '.'); return; }
-  if (worth(bankOf(HUMAN)) < value) { say('Your bank is short of ' + value + '.'); return; }
-  void chips.pay(bankOf(HUMAN), to, value).then(tally);
+  const spot = to === bankOf(HUMAN) ? null : to.slice(0, -1);
+  if (spot && SPOT_NAME[spot]) {
+    const most = spot === 'main' ? MAX_BET : MAX_SIDE;
+    const over = worth(to) - most;
+    if (over > 0) {
+      say(cap(SPOT_NAME[spot]) + ' is at most ' + most + ': ' + over + ' back to your bank.');
+      void chips.pay(to, bankOf(HUMAN), over).then(tally);
+    } else say(cap(SPOT_NAME[spot]) + ': ' + worth(to) + '.');
+  }
+  tally();
 }
-
-function clearAll() {
-  if (phase !== 'bet') return;
-  for (const spot of spotsOf(HUMAN)) if (worth(spot)) void chips.move(spot, bankOf(HUMAN)).then(tally);
-  say('Bets back in your bank.');
-}
+const cap = (text) => text[0].toUpperCase() + text.slice(1);
 
 function betAgain() {
   if (phase !== 'bet' || !lastBets) return;
@@ -452,7 +442,6 @@ function betAgain() {
 function tally() {
   state.bank = worth(bankOf(HUMAN));
   state.inPlay = spotsOf(HUMAN).reduce((n, s) => n + worth(s), 0);
-  showPick();
 }
 
 // --- fidgeting -------------------------------------------------------------------------
@@ -491,10 +480,15 @@ async function round(t) {
   applyLimits();
   await topUp(t);
   handStart = worth(bankOf(HUMAN));
-  await betsByComputers(t);
-  startFidgets();
-  say('Place your bets - choose a spot (Bet On, at the side, or tap it on the felt) and press the chips - then Deal.');
-  await ask(t, 'bet', null, '');
+  // Bets open for everyone at once: the others bet as you do - and fidget once they have.
+  let theyBet = false;
+  const theirs = betsByComputers(t).then(() => { theyBet = true; startFidgets(); });
+  // Your chips are yours to move while bets are open: bank to spot and back, set down by hand, never thrown.
+  chips.drag(yourSpots(), { throw: false });
+  await ask(t, 'bet', null, 'Bets open - drag chips from your bank onto the big circle, and onto side bets if you like. Then Deal.');
+  chips.drag(false);
+  if (!theyBet) say('Waiting for the table to finish betting…');
+  await on(t, theirs);
   stopFidgets();
   phase = 'deal';
   await on(t, tidyBets());
@@ -592,6 +586,8 @@ async function betsByComputers(t) {
     if (p.human || !seated.has(i)) continue;
     const bank = worth(bankOf(i));
     if (bank < MIN_BET) continue;
+    // A moment to think, each - betting alongside you, not before you.
+    await on(t, pause(300 + random() * 700));
     const swing = p.style === 'wild' ? [1, 1, 2, 3][Math.floor(random() * 4)] : random() < 0.2 ? 2 : 1;
     const main = Math.min(MAX_BET, Math.max(MIN_BET, Math.floor(Math.min(p.bet * swing, bank) / 5) * 5));
     await on(t, chips.pay(bankOf(i), 'main' + i, main));
@@ -886,17 +882,15 @@ function marks(): LabelDoc[] {
     ...pays(1150, 620, 'LUCKY LADIES', ['QUEENS OF HEARTS AND', 'DEALER BLACKJACK 1000 TO 1', 'QUEENS OF HEARTS 125 TO 1', 'MATCHED 20 19 · SUITED 20 9', 'ANY 20 4 TO 1']),
     ...pays(1150, 744, 'BUSTER', ['DEALER BUSTS IN 8+ CARDS 250', '7 CARDS 50 · 6 CARDS 15', '5 CARDS 4 · 4 CARDS 2', '3 CARDS 1 TO 1']),
   ];
-  const cap = (k: string) => k[0]!.toUpperCase() + k.slice(1);
   PLAN.seats.forEach((s, i) => {
     const you = i === 2;
     // Your spots answer a tap - the circle or its name: chips pressed for go there.
-    const tap = (spot: string) => (you ? `function onTap() {\n  pick('${spot}');\n}\n` : '');
-    out.push(ring(s.main, 72, you ? GOLD : FAINT, 2, { name: you ? 'ringMain' : '', script: tap('main') }));
-    out.push(mark({ name: you ? 'pickMain' : '', x: s.mainLabel.x, y: s.mainLabel.y, text: 'BET', size: 13, spacing: 0.25, color: FAINT, bold: true, script: tap('main') }));
+    const k = s.near;
+    out.push(ring(s.main, 72 * k, you ? GOLD : FAINT, 2));
+    out.push(mark({ x: s.mainLabel.x, y: s.mainLabel.y, text: 'BET', size: Math.round(13 * k), spacing: 0.25, color: FAINT, bold: true }));
     for (const sd of SIDES) {
-      out.push(ring(s[sd], 50, FAINT, 1.5, { name: you ? 'ring' + cap(sd) : '', script: tap(sd) }));
-      out.push(mark({ name: you ? 'pick' + cap(sd) : '', x: s.captions[sd].x, y: s.captions[sd].y, text: SIDE_CAPTION[sd], size: 9, spacing: 0.06, color: FAINT, bold: true,
-        script: tap(sd) }));
+      out.push(ring(s[sd], 50 * k, you ? CREAM : FAINT, 1.5));
+      out.push(mark({ x: s.captions[sd].x, y: s.captions[sd].y, text: SIDE_CAPTION[sd], size: Math.round(9 * k), spacing: 0.06, color: FAINT, bold: true }));
     }
     out.push(mark({ name: `res${i}`, x: s.result.x, y: s.result.y, text: '', size: 13, bold: true, color: CREAM }));
     out.push(mark({ name: `who${i}`, x: s.name.x, y: s.name.y, text: '', size: 14, bold: true, color: CREAM, font: 'display' }));
@@ -910,9 +904,10 @@ function zones(): ZoneDoc[] {
     zone({ id: 'shoe', kind: 'pile', x: 1190, y: 110, facing: 'down', drag: 'none', outline: true }),
     zone({ id: 'tray', kind: 'pile', x: 90, y: 110, facing: 'down', drag: 'none', outline: true }),
     zone({ id: 'dealer', kind: 'pile', x: PLAN.dealer.x, y: PLAN.dealer.y, facing: 'keep', drag: 'none', fan: 'right', step: 28, outline: false }),
+    // Your hand drawn larger, nearest you: its cards, its fan, its split hands' rows.
     ...PLAN.seats.map((s, i) => zone({
-      id: `hand${i}`, kind: 'pile', x: s.hand.x, y: s.hand.y, repeat: 4, gapX: 0, gapY: 30,
-      facing: 'up', drag: 'none', fan: 'right', step: 20, outline: false, mirrors: false,
+      id: `hand${i}`, kind: 'pile', x: s.hand.x, y: s.hand.y, repeat: 4, gapX: 0, gapY: Math.round(30 * s.near),
+      facing: 'up', drag: 'none', fan: 'right', step: Math.round(20 * s.near), scale: s.near, outline: false, mirrors: false,
     })),
   ];
 }
@@ -931,15 +926,11 @@ function screen(menu: string): WidgetDoc[] {
     w({ name: 'handStat', kind: 'stat', dock: 'top-right', text: 'Hand', value: '{state.hand ?? 0}', accent: '#e9dcb4' }),
     w({ name: 'shoeStat', kind: 'stat', dock: 'top-right', text: 'Shoe', value: '{shoe.size}', accent: '#9cc7ff' }),
     w({ name: 'menuButton', kind: 'button', style: 'compact', dock: 'top-right', text: 'Menu', action: `show:${menu}` }),
-    button('chip5', '+5', 'addChipAt(0)', 'secondary'), button('chip25', '+25', 'addChipAt(1)', 'secondary'), button('chip100', '+100', 'addChipAt(2)', 'secondary'),
-    button('clearBets', 'Clear', 'clearAll()', 'secondary'), button('rebet', 'Rebet', 'betAgain()', 'secondary'), button('deal', 'Deal', "press('deal')"),
+    // Bets are chips dragged by hand: Rebet puts last hand's back, Deal closes betting.
+    button('rebet', 'Rebet', 'betAgain()', 'secondary'), button('deal', 'Deal', "press('deal')"),
     button('hit', 'Hit', "press('hit')"), button('stand', 'Stand', "press('stand')"), button('double', 'Double', "press('double')", 'secondary'),
     button('split', 'Split', "press('split')", 'secondary'), button('surrender', 'Surrender', "press('surrender')", 'secondary'),
     button('insure', 'Insure', "press('insure')"), button('noInsure', 'No thanks', "press('no')", 'secondary'),
-    // Bet On: which spot the chip buttons put chips on - the same as tapping it on the felt.
-    button('onMain', 'Bet', "pick('main')", 'compact', 'left'), button('onPairs', 'Pairs', "pick('pairs')", 'compact', 'left'),
-    button('onPlus3', '21+3', "pick('plus3')", 'compact', 'left'), button('onLadies', 'Ladies', "pick('ladies')", 'compact', 'left'),
-    button('onBuster', 'Buster', "pick('buster')", 'compact', 'left'),
   ];
 }
 
@@ -1019,7 +1010,7 @@ function menus(tableId: string, paytables: PageDoc, records: PageDoc, options: O
   const rules = page('rules', 'solid', [
     w({ name: 'title', kind: 'text', style: 'title', dock: 'center', text: 'How to play' }),
     w({ name: 'aim', kind: 'text', dock: 'center', text: 'Beat the dealer: finish nearer 21 than the dealer does, without going over. Cards count their number, faces 10, an ace 1 or 11. An ace and a ten-card first is blackjack, paid 3 to 2.' }),
-    w({ name: 'bet', kind: 'text', dock: 'center', text: 'Bet before the deal: choose a spot - with the Bet On buttons at the side, or by tapping it on the felt - and press the chip buttons, or drag chips onto it. The big circle is your main bet; the four small ones are side bets, their pays printed in the corners of the felt. Insurance is offered when the dealer shows an ace: it goes on the band round the dealer.' }),
+    w({ name: 'bet', kind: 'text', dock: 'center', text: 'Bet before the deal, while the table bets too: drag chips from your bank onto your spots - one chip off the top of a column, or more by picking up lower down - and back off them to take a bet back. Rebet puts last hand\'s bets down again; Deal closes betting. The big circle is your main bet; the four small ones are side bets, their pays printed in the corners of the felt. Insurance is offered when the dealer shows an ace: it goes on the band round the dealer.' }),
     w({ name: 'play', kind: 'text', dock: 'center', text: 'Hit for a card, Stand to keep what you have. Double your bet for one card more; Split a pair into two hands, a bet on each; Surrender a first two for half your bet back. The dealer shows an ace: Insurance, for half your bet, pays 2 to 1 on a dealer blackjack.' }),
     w({ name: 'dealer', kind: 'text', dock: 'center', text: 'The dealer draws to 16 and stands on every 17. Your stake carries over from game to game.' }),
     w({ name: 'back', kind: 'button', style: 'primary', dock: 'center', text: 'Back', action: 'close' }),

@@ -206,6 +206,10 @@ await table.move(stock.top!, column);     // thrown there, turned to the zone's 
   where the state says.
 - **Events and sequences**: `move`, `take`, `drop`, `tap` and `refuse`
   events, and `table.run(sequence)` so a deal can't start twice.
+- **Nearer, larger**: a zone's `scale` draws its cards larger (or smaller)
+  than the table's card size - a player's own hand, nearest them. Cards
+  flying in grow or shrink to it on the way. Its `step` is as given, so a
+  scaled fan wants a scaled step.
 
 See the Solitaire demo (Klondike as thirteen zones and their rules),
 Two seats (one `sync` per view), and section 9 of the tour.
@@ -458,6 +462,16 @@ await crib.peg(0, 5);                   // the back peg leapfrogs the front one,
 const saved = pieces.state();           // plain data: stacks, tokens, dice, pegs
 pieces.restore(saved);
 ```
+
+A player's own chips can be drawn larger and kept the way players keep
+them. `pieces.stack({ ..., scale: 1.4 })` draws a stack's chips at 1.4 times
+the pieces' size: chips paid in grow to it in flight and are set in place
+(the physics knows one size of chip). `sorted: true` keeps a column for each
+value, highest on the left, however chips arrive - so the top of each column
+is one chip of that value to pick up, and a grip lower down takes a handful.
+`pieces.draggable({ accepts, canTake, strays: 'home' })` sends chips let go
+anywhere but a stack that takes them back where they came from, instead of
+leaving them a loose stack on the felt: a bettor's chips go only on bets.
 
 - **Chips** are their denomination: a stack is a list of values, bottom
   first, and its worth is their sum. The arithmetic is pure and in node -

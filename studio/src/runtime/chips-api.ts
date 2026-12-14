@@ -32,7 +32,14 @@ export interface StackSpec {
   messy?: number;
   /** Chips to a column before the next one starts beside it. Default 20. */
   perColumn?: number;
+  /** How big its chips are drawn: a player's own bank and spots larger, nearer them. Default 1. */
+  scale?: number;
+  /** A column for each value, highest on the left, as a player keeps their chips: the top of each is one chip to drag. */
+  sorted?: boolean;
 }
+
+/** Chips a player moved by hand, by their stacks' names: what the scene's onChips hears. */
+export interface HandMove { from: string | undefined; to: string; value: number }
 
 export interface MoveOptions {
   /** False: set squarely in place, no fall under the physics. Default true. */
@@ -43,7 +50,8 @@ const settleOf = (o: MoveOptions) => (o && o.settle === false ? { settle: false 
 export interface AnimateOptions { mirror?: boolean; speed?: number; delay?: number }
 export interface FidgetOptions { gap?: [number, number]; mirror?: boolean; speed?: [number, number] }
 
-export function chipsApi(board: Board, docs: { chips?: ChipsDoc; animations?: readonly ClipDoc[] }, log: Log, seed: () => number) {
+export function chipsApi(board: Board, docs: { chips?: ChipsDoc; animations?: readonly ClipDoc[] }, log: Log, seed: () => number,
+  onHand?: (move: HandMove) => void) {
   const doc = docs.chips ?? newChips();
   const clips = docs.animations ?? [];
   let pieces: Pieces | undefined;
@@ -65,6 +73,8 @@ export function chipsApi(board: Board, docs: { chips?: ChipsDoc; animations?: re
       toss: tossing, throwFrom: tossing ? undefined : false, flick: tossing ? undefined : false,
       canTake: (_chip, stack) => allowed(stack),
       accepts: (_chips, to) => allowed(to),
+      // Only some stacks a player's: chips let go anywhere else go back where they came from.
+      strays: dragFrom ? 'home' : 'loose',
     });
   }
   const named = new Map<string, ChipStack>();
@@ -83,6 +93,11 @@ export function chipsApi(board: Board, docs: { chips?: ChipsDoc; animations?: re
     world.frictionTable = doc.physics.frictionFelt;
     world.frictionChip = doc.physics.frictionChip;
     drag(pieces);
+    // Chips moved by a player's hand, told to the scene (onChips): its stacks' values are already new.
+    pieces.on('move', (m) => {
+      if (over || m.by === 'api' || m.by === 'pay' || m.by === 'collect' || m.by === 'merge' || m.from === m.to) return;
+      onHand?.({ from: m.from?.id, to: m.to.id, value: m.value });
+    });
     return pieces;
   }
 
@@ -120,7 +135,8 @@ export function chipsApi(board: Board, docs: { chips?: ChipsDoc; animations?: re
       const old = named.get(name);
       if (old) return old;
       const values = spec.chips ?? (spec.value ? p.set.makeChange(spec.value) : []);
-      const made = p.stack({ id: name, x: spec.x, y: spec.y, chips: values, label: spec.label, sticky: spec.sticky ?? false, messy: spec.messy ?? 0.35, perColumn: spec.perColumn });
+      const made = p.stack({ id: name, x: spec.x, y: spec.y, chips: values, label: spec.label, sticky: spec.sticky ?? false, messy: spec.messy ?? 0.35,
+        perColumn: spec.perColumn, scale: spec.scale, sorted: spec.sorted ?? false });
       named.set(name, made);
       return made;
     },
