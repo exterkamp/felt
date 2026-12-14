@@ -1,3 +1,4 @@
+import { layoutProblems } from './layouts.js';
 import { OBJECT_HOOKS, type ObjectKind } from './hooks.js';
 import { type PageDoc, type SceneDoc, objectKey, sceneNames, sceneObjects, templateParts } from './project.js';
 
@@ -31,10 +32,10 @@ export const API_NAMES = [
   'move', 'flip', 'say', 'log', 'wait', 'random', 'firstAccepting', 'canMove', 'follows', 'inSequence',
   'seats', 'whoseTurn', 'nextTurn', 'turns', 'win', 'SUITS', 'RANKS', 'spawn', 'destroy', 'decks', 'deckOf',
   'showPage', 'hidePage', 'goto', 'pages', 'float', 'banner', 'glow', 'burst', 'options', 'setOption', 'record', 'stats', 'allTime', 'lose',
-  'chips', 'animate', 'fidget', 'allTimeLoaded',
+  'chips', 'animate', 'fidget', 'allTimeLoaded', 'points', 'layout',
 ] as const;
 
-export const HOOK_NAMES = ['setup', 'onTap', 'onMove', 'isWon', 'onWin', 'onTurn', 'onTurnEnd', 'onRound', 'onPhase', 'onPress', 'onOption', 'onEvent', 'onLose', 'onChips'] as const;
+export const HOOK_NAMES = ['setup', 'onTap', 'onMove', 'isWon', 'onWin', 'onTurn', 'onTurnEnd', 'onRound', 'onPhase', 'onPress', 'onOption', 'onEvent', 'onLose', 'onChips', 'onLayout'] as const;
 export type HookName = (typeof HOOK_NAMES)[number];
 
 /**
@@ -178,6 +179,7 @@ export function compileSceneSource(scene: SceneDoc, pages: readonly PageDoc[] = 
     + (names.length ? `const { ${names.join(', ')} } = __things;\n` : '');
   const scriptProblem = check(scene.script, '__api, __things', { part: 'script' });
   if (scriptProblem) problems.push(scriptProblem);
+  for (const message of layoutProblems(scene)) problems.push({ part: 'script', message });
 
   const rules: string[] = [];
   for (const zone of scene.zones) {

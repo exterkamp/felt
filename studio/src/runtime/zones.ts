@@ -86,6 +86,8 @@ export function paintScene(board: Board, scene: SceneDoc, options: { live?: bool
   // Named or scripted labels, and buttons, are the game's to paint, when live: it changes them.
   scene.labels.forEach((label, i) => {
     if (options.live && (label.name || label.script.trim())) return;
+    // Left off the table by its layout.
+    if (label.opacity <= 0) return;
     paintMark(board, label, depthOf(i), {}, paints, options.loaded);
   });
   if (!options.live) for (const button of scene.buttons) for (const p of paintButton(board, button, button.text)) paints.add(p);

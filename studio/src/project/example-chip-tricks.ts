@@ -192,6 +192,7 @@ export function chipTricks(): ProjectDoc {
     return button(`${name}Button`, text, x, 345 + i * 46, `trick('${name}')`);
   });
   const scene: SceneDoc = {
+    points: [], layouts: [],
     id: newId('s'),
     name: 'Table',
     board: { width: 960, height: 600, background: '#13463a' },

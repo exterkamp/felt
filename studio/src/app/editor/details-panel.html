@@ -1,3 +1,21 @@
+@if (laid(); as d) {
+  <div class="laid" role="note">
+    <span class="material-symbols-outlined" aria-hidden="true">stay_current_portrait</span>
+    <span class="grow">
+      @if (d.kept) { In <b>{{ d.layout.name }}</b>, its {{ d.kept.join(', ') }} {{ d.kept.length === 1 ? 'is' : 'are' }} the layout's own. }
+      @else { In <b>{{ d.layout.name }}</b>, as the scene's own layout has it. }
+      Moving or resizing it here is kept in {{ d.layout.name }}.
+    </span>
+    @if (d.kind === 'label') {
+      <label class="shown"><input class="ue-check" type="checkbox" [checked]="!store.layout()?.labels?.[d.id]?.hidden"
+        (change)="store.updateLabel(d.id, $any({ hidden: !$any($event.target).checked }), true)" />Shown</label>
+    }
+    @if (d.kept) {
+      <button class="ue-btn flat" type="button" (click)="store.unplace(d.kind, d.id)" title="Put it back where the scene's own layout has it">
+        <span class="material-symbols-outlined" aria-hidden="true">undo</span>Scene's</button>
+    }
+  </div>
+}
 @if (store.zone(); as z) {
   <div class="head">
     <span class="material-symbols-outlined" aria-hidden="true">{{ z.kind === 'hand' ? 'back_hand' : 'stacks' }}</span>
@@ -318,6 +336,33 @@
   <app-object-script [ref]="{ kind: 'seat', id: seat.id }" [script]="seat.script" />
   <div class="row-actions">
     <button class="ue-btn" type="button" (click)="store.duplicateSelected()"><span class="material-symbols-outlined" aria-hidden="true">person_add</span>Another Seat</button>
+    <button class="ue-btn danger" type="button" (click)="store.removeSelected()"><span class="material-symbols-outlined" aria-hidden="true">delete</span>Delete</button>
+  </div>
+} @else if (store.point(); as pt) {
+  <div class="head">
+    <span class="material-symbols-outlined" aria-hidden="true">my_location</span>
+    <label for="d-pname" class="visually-hidden">Name</label>
+    <input id="d-pname" class="ue-input" [value]="pt.name" (change)="store.updatePoint(pt.name, { name: $any($event.target).value }, true)"
+      autocomplete="off" autocapitalize="off" spellcheck="false" />
+    <span class="type">Point</span>
+  </div>
+  <details class="cat" open>
+    <summary>Transform</summary>
+    <div class="props">
+      <span class="lbl" id="d-ploc">Location</span>
+      <div class="val vec" role="group" aria-labelledby="d-ploc">
+        <span class="axis" data-axis="X"><input class="ue-input" type="number" aria-label="x" [value]="pt.x" (input)="pointNumber(pt.name, 'x', $event)" (change)="store.commit()" /></span>
+        <span class="axis" data-axis="Y"><input class="ue-input" type="number" aria-label="y" [value]="pt.y" (input)="pointNumber(pt.name, 'y', $event)" (change)="store.commit()" /></span>
+      </div>
+      <label for="d-pscale">Scale</label>
+      <div class="val"><input id="d-pscale" class="ue-input" type="number" min="0.25" max="3" step="0.05" [value]="pt.scale" (input)="pointNumber(pt.name, 'scale', $event)" (change)="store.commit()" /></div>
+      <p class="wide hint" style="margin:0">
+        Scripts read it as points.{{ pt.name }} - {{ '{' }} x, y, scale {{ '}' }} - and stack chips at it with chips.stack('{{ pt.name }}', {{ '{' }} at: '{{ pt.name }}' {{ '}' }}),
+        drawn at its scale. A layout that moves it moves them.
+      </p>
+    </div>
+  </details>
+  <div class="row-actions">
     <button class="ue-btn danger" type="button" (click)="store.removeSelected()"><span class="material-symbols-outlined" aria-hidden="true">delete</span>Delete</button>
   </div>
 } @else if (store.deck()) {

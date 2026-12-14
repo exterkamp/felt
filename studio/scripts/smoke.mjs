@@ -1422,6 +1422,21 @@ await until(`${bjWorth('pairs2')} === 5`, 5000);
   check(await evaluate(`${bjWorth('bank2')} === 965 && !Object.keys(${bg}.chips.stacks).some((n) => n.startsWith('stack-'))`), 'a chip let go on bare felt goes back to your bank');
 }
 await shot('15-blackjack-bets');
+// The play area made as narrow as a phone held up: the Tall layout, mid-bet - the table, its chips and your bets moved, nothing lost.
+{
+  const stage = `document.querySelector('app-scene-viewport .stage')`;
+  const wide = await evaluate(`[${bg}.chips.get('bank2').x, ${bg}.chips.get('main2').x]`);
+  await evaluate(`${stage}.style.maxWidth = '340px'`);
+  check(await until(`__editor.viewport().board.width === 680 && __editor.viewport().board.height === 1060 && ${bg}.chips.get('bank2').scale === 1.55`, 8000),
+    'a play area as narrow as a phone held up lays the table out Tall: its board, and your bank drawn larger at its point');
+  check(await evaluate(`${bg}.chips.get('main2').x !== ${wide[1]} && ${bjWorth('main2')} === 30 && ${bjWorth('pairs2')} === 5 && ${bjWorth('bank2')} === 965`),
+    'and the bets moved with their spots, still 30 and 5');
+  await shot('15a-blackjack-tall');
+  await evaluate(`${stage}.style.maxWidth = ''`);
+  check(await until(`__editor.viewport().board.width === 1280 && ${bg}.chips.get('bank2').x === ${wide[0]} && ${bg}.chips.get('bank2').scale === 1.4`, 8000),
+    'made wide again, the scene\'s own layout is back, everything where it was');
+  await sleep(600);
+}
 // The shoe stacked for a pair of eights against a dealer ace: Perfect Pairs, insurance, a split.
 const stackShoe = (draws) => evaluate(`(async () => { const g = ${bg}; const shoe = g.zones.shoe;
   const want = ${JSON.stringify(draws)};

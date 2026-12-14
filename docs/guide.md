@@ -469,6 +469,8 @@ the pieces' size: chips paid in grow to it in flight and are set in place
 (the physics knows one size of chip). `sorted: true` keeps a column for each
 value, highest on the left, however chips arrive - so the top of each column
 is one chip of that value to pick up, and a grip lower down takes a handful.
+`stack.moveTo(x, y, duration, scale)` moves a stack and can draw it at a
+new size - a table laid out again for another screen.
 `pieces.draggable({ accepts, canTake, strays: 'home' })` sends chips let go
 anywhere but a stack that takes them back where they came from, instead of
 leaving them a loose stack on the felt: a bettor's chips go only on bets.

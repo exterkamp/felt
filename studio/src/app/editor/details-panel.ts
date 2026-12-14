@@ -26,6 +26,11 @@ type ZoneNumber = 'x' | 'y' | 'repeat' | 'gapX' | 'gapY' | 'step' | 'maxSpread' 
   templateUrl: './details-panel.html',
   styleUrl: './panels.scss',
   styles: `
+    .laid { display: flex; align-items: center; gap: 6px; margin: 4px 6px; padding: 5px 7px; border-radius: 3px; font-size: 11px;
+      color: var(--ue-text-2); background: color-mix(in oklab, #7fd8ff 10%, transparent); border: 1px solid color-mix(in oklab, #7fd8ff 45%, transparent); }
+    .laid > .material-symbols-outlined { color: #7fd8ff; font-size: 18px; }
+    .laid .grow { flex: 1; min-width: 0; }
+    .laid .shown { display: inline-flex; align-items: center; gap: 3px; white-space: nowrap; }
     .head { display: flex; align-items: center; gap: 6px; padding: 6px; border-block-end: 1px solid var(--ue-line); background: var(--ue-header); }
     .head .material-symbols-outlined { color: var(--ue-text-2); }
     .head .ue-input { font-weight: 600; }
@@ -54,6 +59,24 @@ type ZoneNumber = 'x' | 'y' | 'repeat' | 'gapX' | 'gapY' | 'step' | 'maxSpread' 
 })
 export class DetailsPanel {
   protected readonly store = inject(EditorStore);
+  /**
+   * With a layout being edited and something it may place selected: what it is, and what the
+   * layout keeps of it (null: nothing yet - it is where the scene's own layout has it).
+   */
+  protected readonly laid = computed(() => {
+    const layout = this.store.layout();
+    const sel = this.store.selection();
+    if (!layout || !sel) return null;
+    const book = sel.kind === 'zone' ? layout.zones : sel.kind === 'label' ? layout.labels : sel.kind === 'point' ? layout.points
+      : sel.kind === 'widget' && this.store.scene()?.hud.some((w) => w.id === sel.id) ? layout.widgets : null;
+    if (!book) return null;
+    const kept = (book as Record<string, Record<string, unknown>>)[sel.id];
+    return { layout, kind: sel.kind as 'zone' | 'label' | 'point' | 'widget', id: sel.id, kept: kept ? Object.keys(kept) : null };
+  });
+  protected pointNumber(name: string, key: 'x' | 'y' | 'scale', event: Event): void {
+    const n = Number((event.target as HTMLInputElement).value);
+    if (Number.isFinite(n) && (key !== 'scale' || n > 0)) this.store.updatePoint(name, { [key]: n });
+  }
   protected readonly reach = inject(ReachService);
   /** Where the selected zone's cards can go, and what can come to it - by its rules, worked out as it is made. */
   protected readonly reachHere = computed(() => {

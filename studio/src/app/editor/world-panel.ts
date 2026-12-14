@@ -45,6 +45,61 @@ import { EditorStore } from './editor.store';
         </div>
       </details>
       <details class="cat" open>
+        <summary>Layouts</summary>
+        <div class="props">
+          <div class="wide lrow" [class.on]="!store.layout()">
+            <button class="ue-btn flat grow" type="button" [attr.aria-pressed]="!store.layout()" (click)="store.editLayout(null)">
+              <span class="material-symbols-outlined" aria-hidden="true">{{ store.layout() ? 'radio_button_unchecked' : 'radio_button_checked' }}</span>The scene's own · {{ declaredSize() }}</button>
+          </div>
+          @for (l of store.declared()?.layouts ?? []; track l.id) {
+            <div class="wide layout" role="group" [attr.aria-label]="'Layout ' + l.name" [class.on]="store.layout()?.id === l.id">
+              <div class="lrow">
+                <button class="ue-btn flat icon" type="button" [attr.aria-pressed]="store.layout()?.id === l.id" (click)="store.editLayout(l.id)"
+                  [attr.aria-label]="'Edit the layout ' + l.name" title="Edit it: the viewport shows it, and what you move is kept in it">
+                  <span class="material-symbols-outlined" aria-hidden="true">{{ store.layout()?.id === l.id ? 'radio_button_checked' : 'radio_button_unchecked' }}</span></button>
+                <input class="ue-input" [value]="l.name" aria-label="Name" (input)="store.updateLayout(l.id, { name: text($event) })" (change)="store.commit()" autocomplete="off" />
+                <button class="ue-btn flat icon" type="button" (click)="store.removeLayout(l.id)" [attr.aria-label]="'Delete the layout ' + l.name" title="Delete it">
+                  <span class="material-symbols-outlined" aria-hidden="true">delete</span></button>
+              </div>
+              <div class="lrow">
+                <label class="hint" [for]="'ly-asp-' + l.id">For screens at most</label>
+                <input [id]="'ly-asp-' + l.id" class="ue-input num" type="number" min="0.1" max="10" step="0.05" [value]="l.maxAspect"
+                  (input)="aspect(l.id, $event)" (change)="store.commit()" />
+                <span class="hint">× as wide as tall · {{ l.board.width }} × {{ l.board.height }}</span>
+              </div>
+              <span class="hint">Moves {{ count(l.zones) }} zones, {{ count(l.labels) }} labels, {{ count(l.widgets) }} widgets, {{ count(l.points) }} points.</span>
+            </div>
+          }
+          <div class="wide"><button class="ue-btn" type="button" (click)="store.addLayout()"><span class="material-symbols-outlined" aria-hidden="true">stay_current_portrait</span>Layout</button></div>
+          <p class="wide hint" style="margin:0">
+            The same table laid out again for a narrower screen - a phone held upright. While one is chosen here, the viewport shows it and
+            whatever you move or resize (the table's size too) is kept in it; the rest stays as the scene's own. A game uses the narrowest
+            layout its screen fits, and lays the table out again as the screen turns. Try them in the Devices tab.
+          </p>
+        </div>
+      </details>
+      <details class="cat" open>
+        <summary>Points</summary>
+        <div class="props">
+          @for (pt of s.points; track pt.name) {
+            <div class="wide lrow point" [class.on]="store.selection()?.kind === 'point' && store.selection()?.id === pt.name">
+              <button class="ue-btn flat icon" type="button" (click)="store.select({ kind: 'point', id: pt.name })" [attr.aria-label]="'Select the point ' + pt.name" title="Select it">
+                <span class="material-symbols-outlined" aria-hidden="true">my_location</span></button>
+              <input class="ue-input mono" [value]="pt.name" aria-label="Name in scripts" title="Scripts read it as points.{{ pt.name }}"
+                (change)="store.updatePoint(pt.name, { name: text($event) }, true)" spellcheck="false" autocomplete="off" />
+              <input class="ue-input num" type="number" aria-label="x" [value]="pt.x" (input)="point(pt.name, 'x', $event)" (change)="store.commit()" />
+              <input class="ue-input num" type="number" aria-label="y" [value]="pt.y" (input)="point(pt.name, 'y', $event)" (change)="store.commit()" />
+              <input class="ue-input num" type="number" min="0.25" max="3" step="0.05" aria-label="scale" title="How big what is put there is drawn" [value]="pt.scale" (input)="point(pt.name, 'scale', $event)" (change)="store.commit()" />
+            </div>
+          }
+          <div class="wide"><button class="ue-btn" type="button" (click)="store.addPoint()"><span class="material-symbols-outlined" aria-hidden="true">add_location</span>Point</button></div>
+          <p class="wide hint" style="margin:0">
+            Places on the table that are not zones, for scripts: points.bank is {{ '{' }} x, y, scale {{ '}' }}, and chips.stack('bank', {{ '{' }} at: 'bank' {{ '}' }})
+            stacks chips there, at its size - moved with it by a layout. Drag them in the viewport.
+          </p>
+        </div>
+      </details>
+      <details class="cat" open>
         <summary>Screen</summary>
         <div class="props">
           <label for="w-hud">Layout</label>
@@ -169,6 +224,12 @@ import { EditorStore } from './editor.store';
     .orow .ue-input { flex: 1; min-width: 0; }
     .orow.choice { padding-inline-start: 10px; }
     .mono { font-family: var(--ue-mono); font-size: 11px; }
+    .layout { display: grid; gap: 3px; padding: 4px 0 6px; border-block-end: 1px solid var(--ue-line); }
+    .lrow { display: flex; gap: 3px; align-items: center; min-width: 0; }
+    .lrow .ue-input { flex: 1; min-width: 0; }
+    .lrow .ue-input.num { flex: 0 0 56px; }
+    .lrow .grow { flex: 1; justify-content: flex-start; }
+    .on > .lrow > .ue-btn .material-symbols-outlined, .lrow.on .material-symbols-outlined { color: var(--ue-accent, #7fd8ff); }
   `,
 })
 export class WorldPanel {
@@ -215,6 +276,20 @@ export class WorldPanel {
   protected dropChoice(o: OptionDoc, index: number): void {
     const choices = o.choices.filter((_, i) => i !== index);
     this.store.updateOption(o.id, { choices, initial: choices.some((c) => c.value === o.initial) ? o.initial : choices[0].value }, true);
+  }
+
+  protected readonly declaredSize = computed(() => {
+    const b = this.store.declared()?.board;
+    return b ? `${b.width} × ${b.height}` : '';
+  });
+  protected count(o: object): number { return Object.keys(o).length; }
+  protected aspect(id: string, event: Event): void {
+    const n = Number(this.text(event));
+    if (Number.isFinite(n) && n >= 0.1 && n <= 10) this.store.updateLayout(id, { maxAspect: n });
+  }
+  protected point(name: string, key: 'x' | 'y' | 'scale', event: Event): void {
+    const n = Number(this.text(event));
+    if (Number.isFinite(n) && (key !== 'scale' || n > 0)) this.store.updatePoint(name, { [key]: n });
   }
 
   protected text(event: Event): string {

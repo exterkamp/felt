@@ -15,6 +15,9 @@ import { DEFAULT_STYLE, type StyleKind, THEME_PRESETS, type UiStyle, type UiThem
 import { type HookDoc, type ObjectKind, hookStub } from '../../project/hooks';
 import { loadProject, saveProject } from '../../project/store';
 import type { BoardDoc } from '../../project/project';
+import {
+  LABEL_PLACE, type LayoutDoc, POINT_PLACE, type PointDoc, WIDGET_PLACE, ZONE_PLACE, laidOut, newLayout, splitPatch,
+} from '../../project/layouts';
 
 // The editor's state, one per open editor: the project being edited, which
 // scene and what in it is selected, undo, saving, and the console.
@@ -32,7 +35,7 @@ export type Tab = 'details' | 'world' | 'reference' | 'build';
  * object's script by its key (`zone:discard`).
  */
 export type Doc = 'viewport' | 'script' | 'flow' | 'devices' | 'ui' | 'particles' | 'stats' | 'tutorials' | 'decks' | 'chips' | 'animations' | `${ObjectKind}:${string}`;
-export type Selection = { kind: 'zone' | 'label' | 'button' | 'seat' | 'deck' | 'widget' | 'page'; id: string };
+export type Selection = { kind: 'zone' | 'label' | 'button' | 'seat' | 'deck' | 'widget' | 'page' | 'point'; id: string };
 export type LogLevel = 'info' | 'error' | 'system';
 export interface ConsoleLine { id: number; level: LogLevel; text: string }
 
@@ -69,22 +72,40 @@ interface EditorState {
   step: string | null;
   /** In the Deck Editor tab: the scene's deck being edited (null: its first). */
   deckEdit: string | null;
+  /**
+   * The layout being edited (World Settings › Layouts), by id: the viewport
+   * shows the scene as it lays it out, and moving or resizing anything is
+   * kept in it. Null: the scene's own layout.
+   */
+  layoutId: string | null;
 }
 
 const initial: EditorState = {
   project: null, missing: false, sceneId: '', selection: null, tab: 'details', doc: 'viewport', openDocs: [], logOpen: false, snap: 5, snapshots: [], at: 0,
-  save: 'saved', lines: [], unseenErrors: 0, playing: false, pageId: null, playFrom: 'start', uiStyle: null, particle: null, stat: null, tutorial: null, step: null, deckEdit: null,
+  save: 'saved', lines: [], unseenErrors: 0, playing: false, pageId: null, playFrom: 'start', uiStyle: null, particle: null, stat: null, tutorial: null, step: null, deckEdit: null, layoutId: null,
 };
 
 export const EditorStore = signalStore(
   withState<EditorState>(initial),
   withComputed((store) => {
-    const scene = computed<SceneDoc | null>(() => {
+    /** The scene as it is kept: its own layout. */
+    const declared = computed<SceneDoc | null>(() => {
       const p = store.project();
       return p ? p.scenes.find((s) => s.id === store.sceneId()) ?? p.scenes[0] : null;
     });
+    /** The layout being edited, if one is (and the scene has it). */
+    const layout = computed<LayoutDoc | null>(() => declared()?.layouts.find((l) => l.id === store.layoutId()) ?? null);
+    /** The scene as it is shown and edited: laid out by the layout being edited, if one is. */
+    const scene = computed<SceneDoc | null>(() => {
+      const s = declared();
+      return s ? laidOut(s, layout() ?? undefined) : null;
+    });
     return {
-      scene,
+      scene, declared, layout,
+      point: computed<PointDoc | null>(() => {
+        const sel = store.selection();
+        return sel?.kind === 'point' ? scene()?.points.find((x) => x.name === sel.id) ?? null : null;
+      }),
       zone: computed<ZoneDoc | null>(() => {
         const sel = store.selection();
         return sel?.kind === 'zone' ? scene()?.zones.find((z) => z.id === sel.id) ?? null : null;
@@ -228,8 +249,32 @@ export const EditorStore = signalStore(
       const sel = store.selection();
       if (!sel) return;
       const at = exact ? { x: Math.round(x * 10) / 10, y: Math.round(y * 10) / 10 } : { x: snapTo(x), y: snapTo(y) };
-      const list = (s: SceneDoc): { id: string }[] => (sel.kind === 'zone' ? s.zones : sel.kind === 'label' ? s.labels : sel.kind === 'button' ? s.buttons : []);
-      edit((_, s) => { Object.assign(list(s).find((t) => t.id === sel.id) ?? {}, at); }, { commit: commitNow });
+      if (sel.kind === 'zone' || sel.kind === 'label' || sel.kind === 'point') { edit((_, s) => place(s, sel.kind as Placed, sel.id, at), { commit: commitNow }); return; }
+      if (sel.kind === 'button') edit((_, s) => { Object.assign(s.buttons.find((t) => t.id === sel.id) ?? {}, at); }, { commit: commitNow });
+    }
+    type Placed = 'zone' | 'label' | 'point' | 'widget';
+    const PLACE_KEYS: Record<Placed, readonly string[]> = { zone: ZONE_PLACE, label: LABEL_PLACE, point: POINT_PLACE, widget: WIDGET_PLACE };
+    /**
+     * A change to a thing of the scene's: where it is (and its size) kept in the layout being
+     * edited, if one is - everything else, and everything with no layout being edited, the thing's own.
+     */
+    function place(s: SceneDoc, kind: Placed, id: string, patch: Record<string, unknown>): void {
+      const thing = (kind === 'zone' ? s.zones.find((z) => z.id === id) : kind === 'label' ? s.labels.find((l) => l.id === id)
+        : kind === 'point' ? s.points.find((x) => x.name === id) : s.hud.find((w) => w.id === id)) as Record<string, unknown> | undefined;
+      if (!thing) return;
+      const layout = s.layouts.find((l) => l.id === store.layoutId());
+      if (!layout) { Object.assign(thing, patch); return; }
+      const { place: where, own } = splitPatch(patch, PLACE_KEYS[kind]);
+      Object.assign(thing, own);
+      const book = (kind === 'zone' ? layout.zones : kind === 'label' ? layout.labels : kind === 'point' ? layout.points : layout.widgets) as Record<string, Record<string, unknown>>;
+      if (Object.keys(where).length) book[id] = { ...book[id], ...where };
+    }
+    /** A thing renamed: what every layout keeps of it, under its new name. */
+    function renamePlaces(s: SceneDoc, kind: 'zone' | 'point', from: string, to: string): void {
+      for (const l of s.layouts) {
+        const book = (kind === 'zone' ? l.zones : l.points) as Record<string, unknown>;
+        if (from in book) { book[to] = book[from]; delete book[from]; }
+      }
     }
     /** The widgets drawn in a style, by name: every scene's screen and every page's. */
     function stylesUsers(p: ProjectDoc, id: string): string[] {
@@ -241,7 +286,7 @@ export const EditorStore = signalStore(
     }
     /** The selected thing, whatever kind it is. */
     const selected = (): { x?: number; y?: number } | null =>
-      (store.zone() ?? store.label() ?? store.button() ?? store.seat() ?? store.deck() ?? store.widget()) as { x?: number; y?: number } | null;
+      (store.zone() ?? store.label() ?? store.button() ?? store.seat() ?? store.deck() ?? store.widget() ?? store.point()) as { x?: number; y?: number } | null;
     const snapTo = (v: number) => (store.snap() ? Math.round(v / store.snap()) * store.snap() : Math.round(v));
 
     return {
@@ -332,8 +377,70 @@ export const EditorStore = signalStore(
       updateScene(patch: Partial<Pick<SceneDoc, 'name' | 'script' | 'hudLayout' | 'firstSeat' | 'phases' | 'viewer' | 'mirror'>>, commitNow = false): void {
         edit((_, s) => { Object.assign(s, patch); }, { commit: commitNow });
       },
+      /** The board: its size kept in the layout being edited, if one is; its colour, the scene's. */
       updateBoard(patch: Partial<BoardDoc>, commitNow = false): void {
-        edit((_, s) => { s.board = { ...s.board, ...patch }; }, { commit: commitNow });
+        edit((_, s) => {
+          const layout = s.layouts.find((l) => l.id === store.layoutId());
+          const { place: size, own } = splitPatch(patch, ['width', 'height']);
+          if (layout) layout.board = { ...layout.board, ...size };
+          s.board = { ...s.board, ...own, ...(layout ? {} : size) };
+        }, { commit: commitNow });
+      },
+
+      // --- layouts and points ------------------------------------------------------
+      /** Edits the scene as a layout lays it out (null: its own layout). */
+      editLayout(id: string | null): void {
+        patchState(store, { layoutId: id });
+      },
+      /** A new layout - upright, for a phone held up - being edited. */
+      addLayout(): void {
+        const s = store.declared();
+        if (!s) return;
+        const layout = newLayout(s, newId('ly'));
+        edit((_, scene) => { scene.layouts.push(layout); });
+        patchState(store, { layoutId: layout.id, tab: 'world' });
+        log('system', `A new layout, "${layout.name}", for screens at most ${layout.maxAspect} as wide as they are tall: move and resize things in the viewport, and they are kept in it.`);
+      },
+      updateLayout(id: string, patch: Partial<Pick<LayoutDoc, 'name' | 'maxAspect'>>, commitNow = false): void {
+        edit((_, s) => { Object.assign(s.layouts.find((l) => l.id === id) ?? {}, patch); }, { commit: commitNow });
+      },
+      removeLayout(id: string): void {
+        edit((_, s) => { s.layouts = s.layouts.filter((l) => l.id !== id); });
+        if (store.layoutId() === id) patchState(store, { layoutId: null });
+      },
+      /** Takes back what a layout changes of a thing: it is where the scene's own layout has it. */
+      unplace(kind: Placed, id: string): void {
+        edit((_, s) => {
+          const layout = s.layouts.find((l) => l.id === store.layoutId());
+          if (!layout) return;
+          const book = (kind === 'zone' ? layout.zones : kind === 'label' ? layout.labels : kind === 'point' ? layout.points : layout.widgets) as Record<string, unknown>;
+          delete book[id];
+        });
+      },
+      /** A new point in the middle of the table, selected. */
+      addPoint(): void {
+        const s = store.scene();
+        if (!s) return;
+        const used = new Set(s.points.map((x) => x.name));
+        let name = 'point';
+        for (let n = 2; used.has(name); n++) name = `point${n}`;
+        const at = { name, x: snapTo(s.board.width / 2), y: snapTo(s.board.height / 2), scale: 1 };
+        // Where it is shown: in the layout being edited, that is where it is kept.
+        edit((_, scene) => {
+          scene.points.push({ ...at });
+          const layout = scene.layouts.find((l) => l.id === store.layoutId());
+          if (layout) layout.points[name] = { x: at.x, y: at.y };
+        });
+        select({ kind: 'point', id: name });
+      },
+      /** Changes a point. Renamed, it keeps its places in every layout, and stays selected. */
+      updatePoint(name: string, patch: Partial<PointDoc>, commitNow = false): void {
+        edit((_, s) => {
+          place(s, 'point', name, patch);
+          if (patch.name && patch.name !== name) renamePlaces(s, 'point', name, patch.name);
+        }, { commit: commitNow });
+        const sel = store.selection();
+        if (patch.name && sel?.kind === 'point' && sel.id === name) patchState(store, { selection: { kind: 'point', id: patch.name } });
       },
       makeStart(): void {
         edit((p, s) => { p.start = s.id; });
@@ -380,7 +487,9 @@ export const EditorStore = signalStore(
         edit((p, s) => {
           const w = widgetsHolding(p, s, id).find((x) => x.id === id);
           if (!w) return;
-          Object.assign(w, patch);
+          // A widget of the scene's screen is placed by the layout being edited; a page's is the same in every layout.
+          if (s.hud.includes(w)) place(s, 'widget', id, patch);
+          else Object.assign(w, patch);
           // A new kind is drawn in a style of its kind: its own kind's first style, said, if its style was another kind's.
           if (patch.kind) {
             const want = styleKindOf(w.kind);
@@ -776,7 +885,8 @@ export const EditorStore = signalStore(
       updateZone(id: string, patch: Partial<ZoneDoc>, commitNow = false): void {
         edit((_, s) => {
           const zone = s.zones.find((z) => z.id === id);
-          if (zone) Object.assign(zone, patch);
+          place(s, 'zone', id, patch);
+          if (patch.id && patch.id !== id) renamePlaces(s, 'zone', id, patch.id);
           if (patch.id) for (const d of s.decks) if (d.startsIn === id) d.startsIn = patch.id;
           // Its tutorials name it too: they follow the new name.
           if (patch.id) {
@@ -801,10 +911,7 @@ export const EditorStore = signalStore(
         if (patch.id) renameDoc(`zone:${id}`, `zone:${patch.id}`);
       },
       updateLabel(id: string, patch: Partial<LabelDoc>, commitNow = false): void {
-        edit((_, s) => {
-          const label = s.labels.find((l) => l.id === id);
-          if (label) Object.assign(label, patch);
-        }, { commit: commitNow });
+        edit((_, s) => place(s, 'label', id, patch), { commit: commitNow });
       },
       updateButton(id: string, patch: Partial<ButtonDoc>, commitNow = false): void {
         edit((_, s) => {
@@ -885,6 +992,9 @@ export const EditorStore = signalStore(
           } else if (sel.kind === 'widget') {
             const list = widgetsHolding(p, s, sel.id);
             list.splice(list.findIndex((w) => w.id === sel.id), 1);
+          } else if (sel.kind === 'point') {
+            s.points = s.points.filter((x) => x.name !== sel.id);
+            for (const l of s.layouts) delete l.points[sel.id];
           } else if (sel.kind === 'page') {
             p.pages = p.pages.filter((x) => x.id !== sel.id);
             said.push(...removeReferences(p, sel.id));
@@ -898,8 +1008,11 @@ export const EditorStore = signalStore(
           }
         });
         for (const line of said) log('system', `Deleting it: ${line}.`);
-        patchState(store, { openDocs: store.openDocs().filter((k) => k !== objectKey(sel)) });
-        if (store.doc() === objectKey(sel)) patchState(store, { doc: 'viewport' });
+        if (sel.kind !== 'point') {
+          const key = objectKey(sel as ObjectRef);
+          patchState(store, { openDocs: store.openDocs().filter((k) => k !== key) });
+          if (store.doc() === key) patchState(store, { doc: 'viewport' });
+        }
         select(null);
       },
       duplicateSelected(): void {

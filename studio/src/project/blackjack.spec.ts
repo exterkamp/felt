@@ -3,6 +3,7 @@ import { BLACKJACK_RULES, blackjack } from './example-blackjack';
 import { compileScene, describeProblem } from './compile';
 import { exportProblems } from './export';
 import { readProject } from './project';
+import { laidOut, layoutFor } from './layouts';
 
 // The rules are the script's own: its rules region, run alone.
 const rules = new Function(`${BLACKJACK_RULES}\nreturn { handTotal, isNatural, perfectPairs, twentyOnePlus3, luckyLadies, buster, basicStrategy, decide };`)() as {
@@ -155,5 +156,33 @@ describe('the Blackjack example', () => {
     expect(p.options.map((o) => o.name)).toEqual(['limits', 'players', 'speed', 'hints', 'talk', 'tricks']);
     const settings = p.pages.find((x) => x.name === 'settings')!;
     expect(settings.widgets.filter((w) => w.kind === 'choice').map((w) => w.option)).toEqual(p.options.map((o) => o.id));
+  });
+  it('has a Tall layout for a phone held up: the same table, fitted to a narrower board', () => {
+    const scene = blackjack().scenes[0];
+    expect(layoutFor(scene, 390 / 844)?.name).toBe('Tall');
+    expect(layoutFor(scene, 1280 / 800)).toBeUndefined();
+    const tall = laidOut(scene, layoutFor(scene, 0.5));
+    expect(tall.board.width).toBeLessThan(tall.board.height);
+    // Every zone, point and shown mark is on the board; the pays, left off, are not shown.
+    const inside = (x: number, y: number) => x >= 0 && x <= tall.board.width && y >= 0 && y <= tall.board.height;
+    for (const z of tall.zones) expect(inside(z.x, z.y), z.id).toBe(true);
+    for (const pt of tall.points) expect(inside(pt.x, pt.y), pt.name).toBe(true);
+    for (const l of tall.labels.filter((x) => x.opacity > 0 && x.kind === 'text' && !x.arc)) expect(inside(l.x, l.y), l.text).toBe(true);
+    expect(tall.labels.filter((l) => l.text === 'PERFECT PAIRS').map((l) => l.opacity)).toEqual([0]);
+    // Yours larger still, theirs smaller; the numbers in one row across the top.
+    expect(tall.zones.filter((z) => z.id.startsWith('hand')).map((z) => z.scale)).toEqual([0.9, 0.9, 1.55, 0.9, 0.9]);
+    expect(tall.points.find((x) => x.name === 'bank2')!.scale).toBe(1.55);
+    expect(tall.hud.filter((w) => w.kind === 'stat').map((w) => [w.dock, w.style])).toEqual(Array(4).fill(['top', 'statSmall']));
+    // The scene's own is untouched.
+    expect(scene.board).toMatchObject({ width: 1280, height: 860 });
+  });
+
+  it('stacks its chips at points, so a layout moves them', () => {
+    const scene = blackjack().scenes[0];
+    const names = new Set(scene.points.map((x) => x.name));
+    for (const n of ['rack', 'bank2', 'main2', 'ins2', 'pairs2', 'split2_3', 'talk0', 'toys0']) expect(names.has(n), n).toBe(true);
+    expect(names.has('toys2')).toBe(false);
+    expect(scene.script).not.toContain('__PLAN__');
+    expect(scene.script).toContain("chips.stack(bankOf(i), { at: bankOf(i)");
   });
 });

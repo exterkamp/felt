@@ -8,10 +8,10 @@ const stack = (options: { sorted?: boolean; scale?: number; perColumn?: number }
   const s = Object.create(ChipStack.prototype) as ChipStack;
   // Made without the constructor's first layout, which would draw.
   return Object.assign(s, {
-    id: 'bank', host, sticky: false, chips: [], _x: 100, _y: 200,
+    id: 'bank', host, sticky: false, chips: [], _x: 100, _y: 200, baseThickness: 4,
     scale: options.scale ?? 1, sorted: options.sorted ?? false,
     layoutOptions: { diameter: 40 * (options.scale ?? 1), thickness: 4 * (options.scale ?? 1), perColumn: options.perColumn, messy: 0, seed: 1 },
-  });
+  } as object) as ChipStack;
 };
 const chip = (value: number) => host.chip(value);
 
@@ -56,5 +56,18 @@ describe('a sorted stack (a player\'s chips, a column a colour)', () => {
     const s = stack({ sorted: true, scale: 1.5 });
     for (const v of [25, 5]) s.adopt(chip(v));
     expect(s.place(1).x - s.place(0).x).toBeCloseTo(60 * 1.12);
+  });
+
+  it('moved, can be drawn at another size: a layout for another screen', () => {
+    const s = stack({ sorted: true });
+    s.layout = () => undefined;
+    for (const v of [100, 25, 5]) s.adopt(chip(v));
+    s.moveTo(300, 50, 0, 1.5);
+    expect([s.x, s.y, s.scale]).toEqual([300, 50, 1.5]);
+    expect(s.layoutOptions).toMatchObject({ diameter: 60, thickness: 6 });
+    expect(s.place(1).x - s.place(0).x).toBeCloseTo(60 * 1.12);
+    // Its size kept, when none is given.
+    s.moveTo(10, 10);
+    expect(s.scale).toBe(1.5);
   });
 });

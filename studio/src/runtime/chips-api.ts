@@ -19,8 +19,15 @@ import { type ChipsDoc, denomination, newChips } from '../project/chips.js';
 type Log = (level: 'info' | 'error', text: string) => void;
 
 export interface StackSpec {
-  x: number;
-  y: number;
+  /** Where it is - or, instead, `at`. */
+  x?: number;
+  y?: number;
+  /**
+   * A point of the scene's, by name, it is stacked at (and drawn at the
+   * size of, unless it says its own): moved with the point when the table
+   * is laid out again for the screen.
+   */
+  at?: string;
   /** Its chips, bottom first, by value. */
   chips?: number[];
   /** Or an amount, made up of the set's chips. */
@@ -50,8 +57,11 @@ const settleOf = (o: MoveOptions) => (o && o.settle === false ? { settle: false 
 export interface AnimateOptions { mirror?: boolean; speed?: number; delay?: number }
 export interface FidgetOptions { gap?: [number, number]; mirror?: boolean; speed?: [number, number] }
 
+/** A point of the scene's, as it is laid out now. */
+export interface PointAt { x: number; y: number; scale: number }
+
 export function chipsApi(board: Board, docs: { chips?: ChipsDoc; animations?: readonly ClipDoc[] }, log: Log, seed: () => number,
-  onHand?: (move: HandMove) => void) {
+  onHand?: (move: HandMove) => void, pointOf: (name: string) => PointAt | undefined = () => undefined) {
   const doc = docs.chips ?? newChips();
   const clips = docs.animations ?? [];
   let pieces: Pieces | undefined;
@@ -78,6 +88,8 @@ export function chipsApi(board: Board, docs: { chips?: ChipsDoc; animations?: re
     });
   }
   const named = new Map<string, ChipStack>();
+  /** Stacks made at a point: the point, and the size they were asked for, if their own. */
+  const anchored = new Map<string, { point: string; scale?: number }>();
   const fidgets = new Set<Idler>();
 
   function piecesNow(): Pieces {
@@ -134,10 +146,21 @@ export function chipsApi(board: Board, docs: { chips?: ChipsDoc; animations?: re
       const p = piecesNow();
       const old = named.get(name);
       if (old) return old;
+      const point = spec.at === undefined ? undefined : pointOf(spec.at);
+      if (spec.at !== undefined && !point) {
+        log('error', `chips.stack('${name}', { at: '${String(spec.at)}' }): the scene has no point "${String(spec.at)}" (World Settings › Points).`);
+        return undefined;
+      }
+      const at = point ?? { x: spec.x, y: spec.y, scale: 1 };
+      if (typeof at.x !== 'number' || typeof at.y !== 'number') {
+        log('error', `chips.stack('${name}', ...): say where - { x, y }, or { at: a point's name }.`);
+        return undefined;
+      }
       const values = spec.chips ?? (spec.value ? p.set.makeChange(spec.value) : []);
-      const made = p.stack({ id: name, x: spec.x, y: spec.y, chips: values, label: spec.label, sticky: spec.sticky ?? false, messy: spec.messy ?? 0.35,
-        perColumn: spec.perColumn, scale: spec.scale, sorted: spec.sorted ?? false });
+      const made = p.stack({ id: name, x: at.x, y: at.y, chips: values, label: spec.label, sticky: spec.sticky ?? false, messy: spec.messy ?? 0.35,
+        perColumn: spec.perColumn, scale: spec.scale ?? point?.scale, sorted: spec.sorted ?? false });
       named.set(name, made);
+      if (point) anchored.set(name, { point: spec.at!, scale: spec.scale });
       return made;
     },
     /**
@@ -243,6 +266,7 @@ export function chipsApi(board: Board, docs: { chips?: ChipsDoc; animations?: re
     for (const f of fidgets) f.stop();
     fidgets.clear();
     named.clear();
+    anchored.clear();
     dragOff = undefined;
     dragFrom = undefined;
     tossing = true;
@@ -257,5 +281,14 @@ export function chipsApi(board: Board, docs: { chips?: ChipsDoc; animations?: re
     reset();
   }
 
-  return { api: { chips, animate, fidget }, reset, destroy };
+  /** The table laid out again: every stack made at a point goes where it is now, at its size. */
+  function relayout(duration = 0): void {
+    for (const [name, a] of anchored) {
+      const stack = named.get(name);
+      const point = pointOf(a.point);
+      if (stack && point) stack.moveTo(point.x, point.y, duration, a.scale ?? point.scale);
+    }
+  }
+
+  return { api: { chips, animate, fidget }, reset, destroy, relayout };
 }

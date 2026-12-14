@@ -20,7 +20,16 @@
   &.selected { border: 2px solid var(--ue-orange); box-shadow: 0 0 0 1px #000, 0 0 8px color-mix(in oklab, var(--ue-orange) 50%, transparent); }
   &.copy.selected { border-width: 1px; border-style: dashed; box-shadow: none; }
   &.label { border-radius: 2px; }
+  // A point: a target, always seen - it has nothing of its own on the felt.
+  &.point {
+    border-radius: 50%; border: 1.5px dashed #7fd8ff;
+    background: radial-gradient(circle, #7fd8ff 0 2px, transparent 3px);
+    // Named only when it matters - hovered or selected: a table of chips has dozens.
+    .tag { inset-block-start: auto; inset-block-end: -15px; color: #7fd8ff; display: none; }
+    &:hover .tag, &.selected .tag { display: block; }
+  }
 }
+.layout-chip.on { color: #7fd8ff; border-color: #7fd8ff; }
 .routes {
   position: absolute; inset: 0; width: 100%; height: 100%; overflow: visible; pointer-events: none;
   .route {

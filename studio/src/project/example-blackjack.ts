@@ -7,6 +7,7 @@ import {
 } from './project.js';
 import { type StatDoc } from './stats.js';
 import { feltTheme } from './ui-theme.js';
+import { LABEL_PLACE, type LayoutDoc, POINT_PLACE, type PointDoc, ZONE_PLACE } from './layouts.js';
 
 // Blackjack at a full table: you and four computer players against the
 // dealer, every bet in chips. A main bet and four side bets a seat - Perfect
@@ -28,66 +29,158 @@ interface Point { x: number; y: number }
 interface SeatAt {
   /** How big this seat's cards, chips and circles are drawn: yours larger, nearest you. */
   near: number;
-  x: number; hand: Point; result: Point; main: Point; mainLabel: Point; ins: Point; splits: Point[]; bank: Point; toys: Point; name: Point;
+  hand: Point; result: Point; main: Point; ins: Point; splits: Point[]; bank: Point; toys: Point; name: Point;
   pairs: Point; plus3: Point; ladies: Point; buster: Point;
-  /** Where each side bet's caption is: just outside its circle, away from the dealer. */
-  captions: Record<(typeof SIDES)[number], Point>;
 }
 
-/** The table's middle: the dealer's place, every arc on the felt drawn round it. */
-const HUB = { x: 640, y: 10 };
-/** A point on the felt, so far from the dealer, so many degrees round from straight ahead (left negative). */
-const around = (deg: number, r: number): Point => {
+/** Where a seat is: which way it faces, how big it is drawn, its main bet's circle, its hand, its bank - and its toys, beside it or where said. */
+interface SeatSpec { deg: number; k: number; main: Point; at: Point; bank: Point; name: Point; toys: 1 | -1 | Point }
+
+/**
+ * A layout of the whole table: the board, the dealer's things, the arcs of
+ * words round the dealer, and each seat. The wide table and the upright
+ * one (a phone held up) are each one of these, and the felt, zones and
+ * points of both are made from them the same way - so the upright one is
+ * the same things, moved and resized: a layout of the scene.
+ */
+interface Geo {
+  board: { width: number; height: number };
+  /** The table's middle: the dealer's place, every arc on the felt drawn round it. */
+  hub: Point;
+  /** The rings of the felt, out from the dealer. */
+  ring: { pays: number; insIn: number; insOut: number; ins: number; rule: number };
+  rack: Point; rackBox: { width: number; height: number };
+  dealer: Point; dealerTotal: Point;
+  shoe: Point; tray: Point;
+  /** The table limits sign: its middle, and how big. */
+  limits: Point; limitsScale: number;
+  /** The side bets' pays in the corners: where each block's title is, and whether there is room to show them. */
+  pays: Point[];
+  paysShown: boolean;
+  seats: SeatSpec[];
+}
+
+const round = (p: Point): Point => ({ x: Math.round(p.x), y: Math.round(p.y) });
+/** A point so far from the middle, so many degrees round from straight ahead (left negative). */
+const aroundOf = (hub: Point) => (deg: number, r: number): Point => {
   const a = (deg * Math.PI) / 180;
-  return { x: Math.round(HUB.x + Math.sin(a) * r), y: Math.round(HUB.y + Math.cos(a) * r) };
+  return { x: hub.x + Math.sin(a) * r, y: hub.y + Math.cos(a) * r };
 };
 /** Your seat, drawn larger than the rest: your cards and chips, big enough to pick up and drag. */
 const NEAR = 1.4;
-/** The rings of the felt, out from the dealer. */
-const RING = { pays: 262, insIn: 288, insOut: 326, ins: 307, rule: 350, hand: 428, main: 568, bank: 708 };
+
+/** The table as it was always laid out: wide, five seats round a half circle facing the dealer. */
+function wideGeo(): Geo {
+  const hub = { x: 640, y: 10 };
+  const around = aroundOf(hub);
+  return {
+    board: { width: W, height: H }, hub,
+    ring: { pays: 262, insIn: 288, insOut: 326, ins: 307, rule: 350 },
+    rack: { x: 640, y: 96 }, rackBox: { width: 330, height: 84 },
+    dealer: { x: 596, y: 184 }, dealerTotal: { x: 500, y: 184 },
+    shoe: { x: 1190, y: 110 }, tray: { x: 90, y: 110 },
+    limits: { x: 262, y: 68 }, limitsScale: 1,
+    pays: [{ x: 130, y: 640 }, { x: 130, y: 740 }, { x: 1150, y: 620 }, { x: 1150, y: 744 }], paysShown: true,
+    seats: [-50, -25, 0, 25, 50].map((deg) => {
+      const you = deg === 0;
+      const k = you ? NEAR : 1;
+      // Your bank is sorted, a column a colour, laid out rightwards from its first: centred under your spots.
+      const bank = you ? { x: hub.x - 2.5 * 40 * k * 1.12, y: 812 } : around(deg, 708);
+      return {
+        deg, k, main: around(deg, you ? 626 : 568), at: around(deg, you ? 462 : 428), bank,
+        name: you ? { x: bank.x - 80, y: bank.y - 10 } : { x: bank.x, y: bank.y + 54 }, toys: deg > 0 ? 1 : -1,
+      };
+    }),
+  };
+}
 
 /**
- * Where everything of each seat is: five round a half circle, facing the
- * dealer. A seat's spots sit together as a casino prints them - the main
- * bet, Perfect Pairs and 21+3 either side of it, Lucky Ladies and Buster
- * just behind - and its bank behind those.
+ * The table upright, for a phone held up: narrower and taller, the dealer
+ * at the top, the four computer players down either side, drawn smaller,
+ * and your seat across the bottom, larger still. The pays are on the
+ * Paytables page; the felt has no room for them.
  */
-function seatsAt(): SeatAt[] {
-  return [-50, -25, 0, 25, 50].map((deg) => {
-    // Yours, in the middle: larger, and set a little further out to make room.
-    const k = deg === 0 ? NEAR : 1;
+function tallGeo(): Geo {
+  // The middle high above the felt: the arcs round the dealer flatter, leaving the table below them for the seats.
+  const hub = { x: 340, y: -120 };
+  const YOU = 1.55;
+  const THEM = 0.9;
+  // Each computer seat: which way it faces (in toward the table's middle), where its bet is, its bank (its
+  // columns run rightwards from there, below its spots) and its toys - all kept on the board's narrow width.
+  const theirs: [number, Point, Point, Point][] = [
+    [-50, { x: 128, y: 452 }, { x: 40, y: 572 }, { x: 34, y: 516 }],
+    [-18, { x: 206, y: 612 }, { x: 150, y: 732 }, { x: 96, y: 702 }],
+    [18, { x: 474, y: 612 }, { x: 470, y: 732 }, { x: 610, y: 706 }],
+    [50, { x: 552, y: 452 }, { x: 560, y: 572 }, { x: 646, y: 516 }],
+  ];
+  const seat = ([deg, main, bank, toys]: [number, Point, Point, Point]): SeatSpec => {
+    const a = (deg * Math.PI) / 180;
+    const out = { x: Math.sin(a), y: Math.cos(a) };
+    const back = (r: number) => ({ x: main.x + out.x * r, y: main.y + out.y * r });
+    return { deg, k: THEM, main, at: back(-112 * THEM), bank, name: { x: bank.x + 30, y: bank.y + 40 }, toys };
+  };
+  const bank = { x: hub.x - 2.5 * 40 * YOU * 1.12, y: 1000 };
+  const you: SeatSpec = { deg: 0, k: YOU, main: { x: hub.x, y: 832 }, at: { x: hub.x + 14, y: 664 }, bank, name: { x: bank.x - 62, y: bank.y - 10 }, toys: 1 };
+  return {
+    board: { width: 680, height: 1060 }, hub,
+    ring: { pays: 390, insIn: 414, insOut: 448, ins: 431, rule: 474 },
+    rack: { x: 340, y: 66 }, rackBox: { width: 290, height: 80 },
+    dealer: { x: 296, y: 170 }, dealerTotal: { x: 340, y: 232 },
+    shoe: { x: 626, y: 78 }, tray: { x: 54, y: 78 },
+    limits: { x: 80, y: 252 }, limitsScale: 0.76,
+    // Left off - the Paytables page has them - but kept on the board, beside your seat, to be found in the editor.
+    pays: [{ x: 84, y: 880 }, { x: 84, y: 960 }, { x: 596, y: 880 }, { x: 596, y: 960 }], paysShown: false,
+    seats: [seat(theirs[0]), seat(theirs[1]), you, seat(theirs[2]), seat(theirs[3])],
+  };
+}
+
+/**
+ * Where everything of each seat is. A seat's spots sit together as a casino
+ * prints them - the main bet, Perfect Pairs and 21+3 either side of it,
+ * Lucky Ladies and Buster just behind - and its bank behind those.
+ */
+function seatsAt(geo: Geo): SeatAt[] {
+  const around = aroundOf(geo.hub);
+  return geo.seats.map(({ deg, k, main, at, bank, name, toys }) => {
     const a = (deg * Math.PI) / 180;
     const out = { x: Math.sin(a), y: Math.cos(a) };
     const along = { x: Math.cos(a), y: -Math.sin(a) };
     const from = (p: Point, sideways: number, outward: number) =>
-      ({ x: Math.round(p.x + (along.x * sideways + out.x * outward) * k), y: Math.round(p.y + (along.y * sideways + out.y * outward) * k) });
-    const at = around(deg, k > 1 ? 462 : RING.hand);
-    const hand = { x: Math.round(at.x - 28 * k), y: at.y };
-    const main = around(deg, k > 1 ? 626 : RING.main);
-    const sides = { pairs: from(main, -66, -8), plus3: from(main, 66, -8), ladies: from(main, -40, 56), buster: from(main, 40, 56) };
-    // Your bank is sorted, a column a colour, laid out rightwards from its first: centred under your spots.
-    const bank = k > 1 ? { x: Math.round(HUB.x - 2.5 * 40 * k * 1.12), y: 812 } : around(deg, RING.bank);
+      round({ x: p.x + (along.x * sideways + out.x * outward) * k, y: p.y + (along.y * sideways + out.y * outward) * k });
+    const hand = round({ x: at.x - 28 * k, y: at.y });
+    const m = round(main);
+    // Insurance goes on the band, a little toward the middle - clear of the cards.
+    const toward = (Math.atan2(main.x - geo.hub.x, main.y - geo.hub.y) * 180) / Math.PI;
     return {
       near: k,
       // The hand's total just under its cards, whichever way the seat faces.
-      x: main.x, hand, result: { x: at.x, y: Math.round(at.y + 70 * k) }, main, mainLabel: main,
-      // Insurance goes on the band, a little toward the middle - clear of the cards.
-      ins: around(deg * 0.8, RING.ins),
-      splits: [1, 2, 3].map((n) => ({ x: Math.round(hand.x - 64 * k), y: Math.round(hand.y + n * 30 * k) })),
-      ...sides,
-      // Each spot's name printed in its circle, as on a casino's felt: the chips cover it.
-      captions: sides,
-      // A computer player's toys go beside its bank, toward the table's edge.
-      bank, toys: from(bank, deg > 0 ? 96 : -96, -14), name: k > 1 ? { x: bank.x - 80, y: bank.y - 10 } : { x: bank.x, y: bank.y + 54 },
+      hand, result: round({ x: at.x, y: at.y + 70 * k }), main: m,
+      ins: round(around(toward * 0.8, geo.ring.ins)),
+      splits: [1, 2, 3].map((n) => round({ x: hand.x - 64 * k, y: hand.y + n * 30 * k })),
+      pairs: from(m, -66, -8), plus3: from(m, 66, -8), ladies: from(m, -40, 56), buster: from(m, 40, 56),
+      // A computer player's toys go beside its bank.
+      bank: round(bank), toys: typeof toys === 'number' ? from(round(bank), toys * 96, -14) : round(toys), name: round(name),
     };
   });
 }
 
-const PLAN = {
-  seats: seatsAt(),
-  rack: { x: 640, y: 96 },
-  dealer: { x: 596, y: 184 },
-};
+/** The scene's points, as a layout has them: where chips are stacked, and words floated over a seat. */
+function pointsAt(geo: Geo): PointDoc[] {
+  const out: PointDoc[] = [{ name: 'rack', ...geo.rack, scale: 1 }];
+  seatsAt(geo).forEach((s, i) => {
+    const k = s.near;
+    const p = (name: string, at: Point) => out.push({ name: name + i, x: at.x, y: at.y, scale: k });
+    p('bank', s.bank);
+    // A computer player's toys; you have none.
+    if (i !== 2) p('toys', s.toys);
+    p('main', s.main);
+    p('ins', s.ins);
+    s.splits.forEach((at, n) => out.push({ name: 'split' + i + '_' + (n + 1), x: at.x, y: at.y, scale: k }));
+    for (const side of SIDES) p(side, s[side]);
+    p('talk', { x: s.result.x, y: s.result.y - 34 * k });
+  });
+  return out;
+}
 
 const SCRIPT = String.raw`// Blackjack at a full table: four computer players and you, against the
 // dealer, from a six-pack shoe (Outliner › Decks: three red packs, three blue).
@@ -228,7 +321,6 @@ function decide(style, cards, up, can) {
 
 // --- the table ---------------------------------------------------------------------
 
-const AT = __PLAN__;
 const HUMAN = 2;
 const PLAYERS = [
   { name: 'Mabel', style: 'book', bet: 25, sides: { pairs: 0.2 }, insure: false, tricks: ['twirl', 'tap', 'riffle'] },
@@ -346,23 +438,20 @@ async function setup() {
     record('buyin', { amount: START });
     stake += START;
   }
-  chips.stack('rack', { x: AT.rack.x, y: AT.rack.y, chips: RACK, perColumn: 22, messy: 0.2 });
+  chips.stack('rack', { at: 'rack', chips: RACK, perColumn: 22, messy: 0.2 });
   seated = new Set([HUMAN].concat(COMPANY[options.players] ?? COMPANY.full));
   applyLimits();
   const theirs = options.limits === 'high' ? THEIR_BANK.concat(THEIR_BANK, THEIR_BANK, THEIR_BANK, THEIR_BANK) : THEIR_BANK;
-  AT.seats.forEach((s, i) => {
+  PLAYERS.forEach((_, i) => {
     names[i].text = seated.has(i) ? PLAYERS[i].name : '';
     results[i].text = '';
     if (!seated.has(i)) return;
-    // Yours larger, and sorted as a player keeps chips - a column a colour - so the top of each is one chip to drag.
-    const own = i === HUMAN ? { scale: s.near, sorted: true, perColumn: 12, messy: 0.15 } : { perColumn: 14, messy: 0.3 };
-    chips.stack(bankOf(i), { x: s.bank.x, y: s.bank.y, chips: i === HUMAN ? chipsFor(stake) : theirs, ...own });
-    if (i !== HUMAN) chips.stack('toys' + i, { x: s.toys.x, y: s.toys.y, chips: TOYS, messy: 0.25 });
-    const spot = { messy: 0.15, scale: s.near };
-    chips.stack('main' + i, { x: s.main.x, y: s.main.y, ...spot });
-    chips.stack('ins' + i, { x: s.ins.x, y: s.ins.y, ...spot });
-    s.splits.forEach((at, k) => chips.stack('split' + i + '_' + (k + 1), { x: at.x, y: at.y, ...spot }));
-    for (const side of SIDES) chips.stack(side + i, { x: s[side].x, y: s[side].y, ...spot });
+    // Each stack at its point (World Settings › Points), drawn at the point's size: yours larger, nearest you.
+    // Yours sorted as a player keeps chips - a column a colour - so the top of each is one chip to drag.
+    const own = i === HUMAN ? { sorted: true, perColumn: 12, messy: 0.15 } : { perColumn: 14, messy: 0.3 };
+    chips.stack(bankOf(i), { at: bankOf(i), chips: i === HUMAN ? chipsFor(stake) : theirs, ...own });
+    if (i !== HUMAN) chips.stack('toys' + i, { at: 'toys' + i, chips: TOYS, messy: 0.25 });
+    for (const name of spotsOf(i)) chips.stack(name, { at: name, messy: 0.15 });
     names[i].color = '${CREAM}';
   });
   // Nothing moves by hand until bets open.
@@ -460,8 +549,7 @@ function talk(i, what, chance = 0.6) {
   const lines = LINES[PLAYERS[i].name]?.[what];
   if (options.talk === 'off' || !lines || spoke.has(i) || random() > chance) return;
   spoke.add(i);
-  const at = AT.seats[i].result;
-  float(lines[Math.floor(random() * lines.length)], { x: at.x, y: at.y - 34 }, 'talk');
+  float(lines[Math.floor(random() * lines.length)], points['talk' + i], 'talk');
 }
 function stopFidgets() {
   for (const f of fidgets) f.stop();
@@ -630,7 +718,7 @@ function side(i, spot, won) {
   const name = spot + i;
   const amount = worth(name);
   if (!amount) return Promise.resolve();
-  const at = AT.seats[i][spot];
+  const at = points[name];
   if (!won) return toHouse(name);
   float('+' + amount * won.pays, at, 'gain');
   if (i === HUMAN) {
@@ -769,7 +857,7 @@ async function settle(t, playing) {
   const mine = places[HUMAN];
   if (mine) {
     const outcomes = mine.hands.map((h) => h.outcome);
-    if (outcomes.includes('Win') || outcomes.includes('Blackjack')) { banner(busted ? 'Dealer busts - you win!' : 'You win!', 'callout'); burst(AT.seats[HUMAN].main, 'coins'); }
+    if (outcomes.includes('Win') || outcomes.includes('Blackjack')) { banner(busted ? 'Dealer busts - you win!' : 'You win!', 'callout'); burst(points['main' + HUMAN], 'coins'); }
     else if (outcomes.every((o) => o === 'Push')) banner('Push', 'notice');
     // A hand that went bust or was given up had its banner then.
     else if (!outcomes.every((o) => o === 'Bust' || o === 'Surrender')) banner(outcomes.length > 1 ? outcomes.join(' · ') : outcomes[0], 'notice');
@@ -845,27 +933,34 @@ function showDealer() {
 `;
 
 /** The felt's words and shapes, as a casino prints them: the rules on arcs round the dealer, the insurance band, the limits sign, each seat's spots and the side bets' pays. */
-function marks(): LabelDoc[] {
+function marks(geo: Geo): LabelDoc[] {
+  const { hub, ring: RING } = geo;
   const mark = (o: Partial<LabelDoc> & Pick<LabelDoc, 'x' | 'y'>): LabelDoc => ({ ...newLabel(o.kind ?? 'text', o.x, o.y), ...o });
   const ring = (at: Point, size: number, color = FAINT, stroke = 1.5, extra: Partial<LabelDoc> = {}) =>
     mark({ kind: 'shape', shape: 'ellipse', x: at.x, y: at.y, width: size, height: size, stroke, color, opacity: 0.85, ...extra });
   // A circle round the dealer, so far out: most of it is off the felt, the rest an arc.
   const arcLine = (r: number, color: string, stroke: number) =>
-    mark({ kind: 'shape', shape: 'ellipse', x: HUB.x, y: HUB.y, width: r * 2, height: r * 2, stroke, color, opacity: 0.7 });
+    mark({ kind: 'shape', shape: 'ellipse', x: hub.x, y: hub.y, width: r * 2, height: r * 2, stroke, color, opacity: 0.7 });
   // Words round an arc about the dealer: a negative arc bends them up at the ends.
   const curved = (r: number, text: string, size: number, color: string, extra: Partial<LabelDoc> = {}) =>
-    mark({ x: HUB.x, y: HUB.y + r, text, size, arc: -r, spacing: 0.12, color, ...extra });
-  // A side bet's pays, printed in a corner of the felt.
-  const pays = (x: number, y: number, title: string, lines: string[]) => [
-    mark({ x, y, text: title, size: 14, bold: true, spacing: 0.14, color: GOLD }),
-    mark({ x, y: y + 14 + lines.length * 7.5, text: lines.join('\n'), size: 10, spacing: 0.08, color: CREAM }),
-  ];
+    mark({ x: hub.x, y: hub.y + r, text, size, arc: -r, spacing: 0.12, color, ...extra });
+  // A side bet's pays, printed in a corner of the felt - or, with no room for them, left off.
+  const pays = (n: number, title: string, lines: string[]) => {
+    const at = geo.pays[n];
+    const off = geo.paysShown ? {} : { opacity: 0 };
+    return [
+      mark({ x: at.x, y: at.y, text: title, size: 14, bold: true, spacing: 0.14, color: GOLD, ...off }),
+      mark({ x: at.x, y: at.y + 14 + lines.length * 7.5, text: lines.join('\n'), size: 10, spacing: 0.08, color: CREAM, ...off }),
+    ];
+  };
+  const L = geo.limits;
+  const ls = geo.limitsScale;
   const out: LabelDoc[] = [
     // The dealer's rack and its cards.
-    mark({ kind: 'shape', shape: 'rect', x: 640, y: 88, width: 330, height: 84, radius: 10, stroke: 1.5, color: FAINT, opacity: 0.6 }),
-    mark({ name: 'dealerTotal', x: 500, y: 184, text: '', size: 15, bold: true, color: CREAM }),
-    mark({ x: 90, y: 178, text: 'DISCARDS', size: 9, spacing: 0.2, color: FAINT }),
-    mark({ x: 1190, y: 178, text: 'SHOE', size: 9, spacing: 0.2, color: FAINT }),
+    mark({ kind: 'shape', shape: 'rect', x: geo.rack.x, y: geo.rack.y - 8, width: geo.rackBox.width, height: geo.rackBox.height, radius: 10, stroke: 1.5, color: FAINT, opacity: 0.6 }),
+    mark({ name: 'dealerTotal', x: geo.dealerTotal.x, y: geo.dealerTotal.y, text: '', size: 15, bold: true, color: CREAM }),
+    mark({ x: geo.tray.x, y: geo.tray.y + 68, text: 'DISCARDS', size: 9, spacing: 0.2, color: FAINT }),
+    mark({ x: geo.shoe.x, y: geo.shoe.y + 68, text: 'SHOE', size: 9, spacing: 0.2, color: FAINT }),
     // The rules, round the dealer: the pay, the insurance band, the dealer's rule.
     curved(RING.pays, 'BLACKJACK PAYS 3 TO 2', 22, GOLD, { bold: true, spacing: 0.14 }),
     arcLine(RING.insIn, GOLD, 1.5),
@@ -873,24 +968,24 @@ function marks(): LabelDoc[] {
     curved(RING.ins, 'INSURANCE PAYS 2 TO 1', 14, GOLD, { bold: true, spacing: 0.2 }),
     curved(RING.rule, 'DEALER MUST DRAW TO 16 AND STAND ON ALL 17s', 11, CREAM, { spacing: 0.14 }),
     // The table's limits, on a sign - the script writes them, from the options.
-    mark({ kind: 'shape', shape: 'rect', x: 262, y: 68, width: 190, height: 76, radius: 8, stroke: 1.5, color: GOLD, opacity: 0.7 }),
-    mark({ x: 262, y: 44, text: 'TABLE LIMITS', size: 10, spacing: 0.25, color: GOLD, bold: true }),
-    mark({ name: 'limitsSign', x: 262, y: 76, text: 'BETS 5 TO 500\nSIDE BETS TO 100', size: 12, bold: true, color: CREAM }),
+    mark({ kind: 'shape', shape: 'rect', x: L.x, y: L.y, width: Math.round(190 * ls), height: Math.round(76 * ls), radius: 8, stroke: 1.5, color: GOLD, opacity: 0.7 }),
+    mark({ x: L.x, y: Math.round(L.y - 24 * ls), text: 'TABLE LIMITS', size: Math.round(10 * ls), spacing: 0.25, color: GOLD, bold: true }),
+    mark({ name: 'limitsSign', x: L.x, y: Math.round(L.y + 8 * ls), text: 'BETS 5 TO 500\nSIDE BETS TO 100', size: Math.round(12 * ls), bold: true, color: CREAM }),
     // The side bets' pays, in the corners.
-    ...pays(130, 640, 'PERFECT PAIRS', ['PERFECT PAIR 25 TO 1', 'COLOURED PAIR 12 TO 1', 'MIXED PAIR 6 TO 1']),
-    ...pays(130, 740, '21 + 3', ['SUITED TRIPS 100 TO 1', 'STRAIGHT FLUSH 40 TO 1', 'THREE OF A KIND 30 TO 1', 'STRAIGHT 10 TO 1', 'FLUSH 5 TO 1']),
-    ...pays(1150, 620, 'LUCKY LADIES', ['QUEENS OF HEARTS AND', 'DEALER BLACKJACK 1000 TO 1', 'QUEENS OF HEARTS 125 TO 1', 'MATCHED 20 19 · SUITED 20 9', 'ANY 20 4 TO 1']),
-    ...pays(1150, 744, 'BUSTER', ['DEALER BUSTS IN 8+ CARDS 250', '7 CARDS 50 · 6 CARDS 15', '5 CARDS 4 · 4 CARDS 2', '3 CARDS 1 TO 1']),
+    ...pays(0, 'PERFECT PAIRS', ['PERFECT PAIR 25 TO 1', 'COLOURED PAIR 12 TO 1', 'MIXED PAIR 6 TO 1']),
+    ...pays(1, '21 + 3', ['SUITED TRIPS 100 TO 1', 'STRAIGHT FLUSH 40 TO 1', 'THREE OF A KIND 30 TO 1', 'STRAIGHT 10 TO 1', 'FLUSH 5 TO 1']),
+    ...pays(2, 'LUCKY LADIES', ['QUEENS OF HEARTS AND', 'DEALER BLACKJACK 1000 TO 1', 'QUEENS OF HEARTS 125 TO 1', 'MATCHED 20 19 · SUITED 20 9', 'ANY 20 4 TO 1']),
+    ...pays(3, 'BUSTER', ['DEALER BUSTS IN 8+ CARDS 250', '7 CARDS 50 · 6 CARDS 15', '5 CARDS 4 · 4 CARDS 2', '3 CARDS 1 TO 1']),
   ];
-  PLAN.seats.forEach((s, i) => {
+  seatsAt(geo).forEach((s, i) => {
     const you = i === 2;
-    // Your spots answer a tap - the circle or its name: chips pressed for go there.
+    // Each spot's name printed in its circle, as on a casino's felt: the chips cover it.
     const k = s.near;
-    out.push(ring(s.main, 72 * k, you ? GOLD : FAINT, 2));
-    out.push(mark({ x: s.mainLabel.x, y: s.mainLabel.y, text: 'BET', size: Math.round(13 * k), spacing: 0.25, color: FAINT, bold: true }));
+    out.push(ring(s.main, Math.round(72 * k), you ? GOLD : FAINT, 2));
+    out.push(mark({ x: s.main.x, y: s.main.y, text: 'BET', size: Math.round(13 * k), spacing: 0.25, color: FAINT, bold: true }));
     for (const sd of SIDES) {
-      out.push(ring(s[sd], 50 * k, you ? CREAM : FAINT, 1.5));
-      out.push(mark({ x: s.captions[sd].x, y: s.captions[sd].y, text: SIDE_CAPTION[sd], size: Math.round(9 * k), spacing: 0.06, color: FAINT, bold: true }));
+      out.push(ring(s[sd], Math.round(50 * k), you ? CREAM : FAINT, 1.5));
+      out.push(mark({ x: s[sd].x, y: s[sd].y, text: SIDE_CAPTION[sd], size: Math.round(9 * k), spacing: 0.06, color: FAINT, bold: true }));
     }
     out.push(mark({ name: `res${i}`, x: s.result.x, y: s.result.y, text: '', size: 13, bold: true, color: CREAM }));
     out.push(mark({ name: `who${i}`, x: s.name.x, y: s.name.y, text: '', size: 14, bold: true, color: CREAM, font: 'display' }));
@@ -898,18 +993,55 @@ function marks(): LabelDoc[] {
   return out;
 }
 
-function zones(): ZoneDoc[] {
+function zones(geo: Geo): ZoneDoc[] {
   const zone = (o: Partial<ZoneDoc> & Pick<ZoneDoc, 'id' | 'kind' | 'x' | 'y'>): ZoneDoc => ({ ...newZone(EMPTY_SCENE, o.kind, o.x, o.y), ...o });
   return [
-    zone({ id: 'shoe', kind: 'pile', x: 1190, y: 110, facing: 'down', drag: 'none', outline: true }),
-    zone({ id: 'tray', kind: 'pile', x: 90, y: 110, facing: 'down', drag: 'none', outline: true }),
-    zone({ id: 'dealer', kind: 'pile', x: PLAN.dealer.x, y: PLAN.dealer.y, facing: 'keep', drag: 'none', fan: 'right', step: 28, outline: false }),
+    zone({ id: 'shoe', kind: 'pile', x: geo.shoe.x, y: geo.shoe.y, facing: 'down', drag: 'none', outline: true }),
+    zone({ id: 'tray', kind: 'pile', x: geo.tray.x, y: geo.tray.y, facing: 'down', drag: 'none', outline: true }),
+    zone({ id: 'dealer', kind: 'pile', x: geo.dealer.x, y: geo.dealer.y, facing: 'keep', drag: 'none', fan: 'right', step: 28, outline: false }),
     // Your hand drawn larger, nearest you: its cards, its fan, its split hands' rows.
-    ...PLAN.seats.map((s, i) => zone({
+    ...seatsAt(geo).map((s, i) => zone({
       id: `hand${i}`, kind: 'pile', x: s.hand.x, y: s.hand.y, repeat: 4, gapX: 0, gapY: Math.round(30 * s.near),
       facing: 'up', drag: 'none', fan: 'right', step: Math.round(20 * s.near), scale: s.near, outline: false, mirrors: false,
     })),
   ];
+}
+
+/**
+ * The upright layout: the same zones, marks and points as the wide table,
+ * where the upright geometry puts them - only what differs kept.
+ */
+function tallLayout(wide: { zones: ZoneDoc[]; labels: LabelDoc[]; points: PointDoc[] }, hud: WidgetDoc[]): LayoutDoc {
+  const geo = tallGeo();
+  const diff = <T extends object>(base: T, tall: T, keys: readonly string[]) => {
+    const out: Record<string, unknown> = {};
+    for (const k of keys) {
+      const a = (base as Record<string, unknown>)[k];
+      const b = (tall as Record<string, unknown>)[k];
+      if (a !== b) out[k] = b;
+    }
+    return out;
+  };
+  const zonesTall = zones(geo);
+  const labelsTall = marks(geo);
+  const pointsTall = pointsAt(geo);
+  const layout: LayoutDoc = {
+    id: newId('ly'), name: 'Tall', maxAspect: 0.85, board: geo.board, zones: {}, labels: {}, widgets: {}, points: {},
+  };
+  wide.zones.forEach((z, i) => { const d = diff(z, zonesTall[i], ZONE_PLACE); if (Object.keys(d).length) layout.zones[z.id] = d; });
+  wide.labels.forEach((l, i) => {
+    const t = labelsTall[i];
+    const d = diff(l, t, LABEL_PLACE);
+    if (t.opacity === 0) d['hidden'] = true;
+    if (Object.keys(d).length) layout.labels[l.id] = d;
+  });
+  wide.points.forEach((p, i) => { const d = diff(p, pointsTall[i], POINT_PLACE); if (Object.keys(d).length) layout.points[p.name] = d; });
+  // The screen: the numbers in one row across the top, small, the Menu beside them.
+  for (const w of hud) {
+    if (w.kind === 'stat') layout.widgets[w.id] = { dock: 'top', style: 'statSmall' };
+    else if (w.dock === 'top-right') layout.widgets[w.id] = { dock: 'top' };
+  }
+  return layout;
 }
 
 function screen(menu: string): WidgetDoc[] {
@@ -1054,6 +1186,8 @@ function menus(tableId: string, paytables: PageDoc, records: PageDoc, options: O
   return { mainMenu, rules, settings, paused, fresh };
 }
 
+const WIDE = wideGeo();
+
 /** The Blackjack example: a whole table of players, and every bet there is. */
 export function blackjack(): ProjectDoc {
   const now = Date.now();
@@ -1067,8 +1201,10 @@ export function blackjack(): ProjectDoc {
     id: tableId,
     name: 'Table',
     board: { width: W, height: H, background: '#14532d' },
-    zones: zones(),
-    labels: marks(),
+    zones: zones(WIDE),
+    labels: marks(WIDE),
+    points: pointsAt(WIDE),
+    layouts: [],
     buttons: [],
     hud: screen(pages.paused.id),
     hudLayout: 'around',
@@ -1083,8 +1219,10 @@ export function blackjack(): ProjectDoc {
       { ...newDeck(), id: 'blue', packs: 3, startsIn: 'shoe', back: '#1e3f8b', theme: 'casino' },
     ],
     tutorials: [],
-    script: SCRIPT.replace('__PLAN__', JSON.stringify(PLAN)),
+    script: SCRIPT,
   };
+  // The same table upright, for a phone held up: World Settings › Layouts.
+  scene.layouts.push(tallLayout(scene, scene.hud));
   const chips = newChips();
   const size = { diameter: chips.diameter, thickness: chips.diameter * chips.thickness };
   const animations: ClipDoc[] = ['twirl', 'tap', 'flip', 'cascade', 'twist', 'edgeSpin', 'riffle']
@@ -1093,6 +1231,9 @@ export function blackjack(): ProjectDoc {
   // What the players say: a speech bubble, floated over their seat.
   const theme = feltTheme();
   const gain = theme.styles.find((x) => x.id === 'gain')!;
+  // The numbers small, in a row across a phone's screen (the Tall layout's).
+  const stat = theme.styles.find((x) => x.id === 'stat')!;
+  theme.styles.push({ ...stat, id: 'statSmall', name: 'Stat Small', size: 15, padX: 7, padY: 2 });
   theme.styles.push({ ...gain, id: 'talk', name: 'Talk', font: 'body', weight: 600, size: 24, color: '#1c1c1f', fill: '#f6f1e3', radius: 16,
     padX: 16, padY: 8, shadow: true, effect: { ...gain.effect, duration: 2600, rise: 26 } });
   return {

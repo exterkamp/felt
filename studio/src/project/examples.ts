@@ -247,6 +247,7 @@ export function klondike(): ProjectDoc {
     ],
   };
   const scene = {
+    points: [], layouts: [],
     id: tableId,
     name: 'Table',
     board: { width: 490, height: 720, background: '#13463a' },
@@ -511,6 +512,7 @@ export function crazyEights(): ProjectDoc {
   const computerHand = (id: string, owner: string, x: number, rotation: number) => zone({ id, kind: 'hand', x, y: 330, facing: 'up', drag: 'none', rotation,
     step: 7, maxSpread: 48, radius: 320, owner, hidden: true });
   const scene: SceneDoc = {
+    points: [], layouts: [],
     id: newId('s'),
     name: 'Table',
     board: { width: 480, height: 720, background: '#1d3f5e' },
@@ -837,6 +839,7 @@ export function goFish(): ProjectDoc {
     stat('fastest', 'Fastest win', 'won', 'min', 'duration'),
   ];
   const scene: SceneDoc = {
+    points: [], layouts: [],
     id: newId('s'),
     name: 'Table',
     board: { width: 480, height: 720, background: '#164a5c' },
@@ -1225,6 +1228,7 @@ export function prism(): ProjectDoc {
   const computerHand = (id: string, owner: string, x: number, rotation: number) => zone({ id, kind: 'hand', x, y: 330, facing: 'up', drag: 'none', rotation,
     step: 7, maxSpread: 48, radius: 320, owner, hidden: true });
   const scene: SceneDoc = {
+    points: [], layouts: [],
     id: newId('s'),
     name: 'Table',
     board: { width: 480, height: 720, background: '#2a1f45' },
@@ -1637,6 +1641,7 @@ export function hotStreak(): ProjectDoc {
     id: newId('b'), name, text, x, y: 528, width: 92, height: 30, color: '#ffd166', script: `function onPress() {\n  return aim(${seat});\n}\n`,
   });
   const scene: SceneDoc = {
+    points: [], layouts: [],
     id: newId('s'),
     name: 'Table',
     board: { width: 480, height: 720, background: '#123b4a' },

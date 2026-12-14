@@ -178,8 +178,10 @@ export class ChipStack {
   /** Bottom first. Changed by the pieces' moves; read it, do not edit it. */
   readonly chips: Chip[] = [];
   readonly layoutOptions: ChipLayout;
-  /** How big its chips are drawn, of the pieces' size (`ChipStackOptions.scale`). */
-  readonly scale: number;
+  /** How big its chips are drawn, of the pieces' size (`ChipStackOptions.scale`). Changed by `moveTo`. */
+  scale: number;
+  /** A chip's thickness at scale 1, for the layout at any other. */
+  private readonly baseThickness: number;
   /** A column for each value (`ChipStackOptions.sorted`). */
   readonly sorted: boolean;
 
@@ -198,6 +200,7 @@ export class ChipStack {
       thickness: (options.thickness ?? host.thickness ?? host.diameter * CHIP_THICKNESS) * this.scale,
       seed: options.seed ?? seedOf(options.id),
     };
+    this.baseThickness = this.layoutOptions.thickness! / this.scale;
     for (const value of options.chips ?? []) this.adopt(host.chip(value));
     this.layout();
   }
@@ -241,10 +244,15 @@ export class ChipStack {
     return PIECE_DEPTH + Math.round(this._y) * 256 + Math.min(255, index);
   }
 
-  /** Moves the stack, and its chips with it. `duration` 0 jumps. */
-  moveTo(x: number, y: number, duration = 0): void {
+  /** Moves the stack, and its chips with it - drawn at a new size, if one is given. `duration` 0 jumps. */
+  moveTo(x: number, y: number, duration = 0, scale = this.scale): void {
     this._x = x;
     this._y = y;
+    if (scale > 0 && scale !== this.scale) {
+      this.scale = scale;
+      this.layoutOptions.diameter = this.host.diameter * scale;
+      this.layoutOptions.thickness = this.baseThickness * scale;
+    }
     this.layout(duration);
   }
 

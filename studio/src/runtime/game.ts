@@ -21,6 +21,7 @@ import {
   type ButtonDoc, type CardData, type OptionDoc, type PageDoc, type WidgetDoc, type DeckDoc, type LabelDoc, type SceneDoc, type SeatDoc, type ZoneDoc, backColorOf, sceneCards, sceneDeck,
   sceneObjects, instanceAt, mirrorScene,
 } from '../project/project.js';
+import { type LayoutDoc, applyLayout, layoutFor } from '../project/layouts.js';
 import { type CardLike, cardHelpers, dataOf } from './helpers.js';
 import { type CardSpec, type Layout, arrange } from '../project/tutorial.js';
 import { type Hud, type WidgetHandle, createHud } from './hud.js';
@@ -209,7 +210,25 @@ export function startGame(scene: SceneDoc, host: GameHost, seed = Math.floor(Mat
     return !!doc && optionValue(doc) === scene.mirror.value;
   };
   let mirrored = wantMirror();
-  if (mirrored) mirrorScene(scene);
+  // #endregion
+  // #region Layouts: the table laid out for the screen it is on
+  /** The scene as declared: every layout is made from it afresh. */
+  const declared = structuredClone(scene);
+  /** The layout for the screen as it is now - by how wide it is for its height - or none, the scene's own. */
+  const wantLayout = (): LayoutDoc | undefined => {
+    const box = board.parent?.getBoundingClientRect?.();
+    return box && box.width > 0 && box.height > 0 ? layoutFor(declared, box.width / box.height) : undefined;
+  };
+  let layout = wantLayout();
+  /** The scene as it is to be laid out now: its layout, then mirrored if it is. */
+  const laidOutNow = (): SceneDoc => {
+    const copy = structuredClone(declared);
+    applyLayout(copy, layout);
+    if (mirrored) mirrorScene(copy);
+    return copy;
+  };
+  scene = laidOutNow();
+  board.resize(scene.board.width, scene.board.height);
   // #endregion
   const allCards = sceneCards(scene) as Card[];
   const table = createTable(board, { cards: allCards, styleOf: deckStyles(scene.decks) });
@@ -614,23 +633,52 @@ export function startGame(scene: SceneDoc, host: GameHost, seed = Math.floor(Mat
 
   let history!: History<Record<string, unknown>>;
 
-  /** The table turned round, if its option now says so: every zone reshaped (its cards follow), the felt repainted. */
+  /**
+   * The table laid out again, if it is to be: turned round (its option says
+   * so now), or for another screen (a layout's). Every zone reshaped (its
+   * cards follow), every mark, widget and point moved, what is stacked at a
+   * point with it, the felt repainted - and the scene told, if the layout
+   * changed.
+   */
   function relayout(): void {
-    const want = wantMirror();
-    if (want === mirrored) return;
-    mirrorScene(scene);
-    mirrored = want;
+    const wantMirrored = wantMirror();
+    const wantLaid = wantLayout();
+    if (wantMirrored === mirrored && wantLaid === layout) return;
+    const newLayout = wantLaid !== layout;
+    mirrored = wantMirrored;
+    layout = wantLaid;
+    // In place: the live labels, the widgets and the zones' rules hold these very docs.
+    const next = laidOutNow();
+    scene.board = next.board;
+    next.zones.forEach((z, i) => Object.assign(scene.zones[i], z));
+    next.labels.forEach((l, i) => Object.assign(scene.labels[i], l));
+    next.buttons.forEach((b, i) => Object.assign(scene.buttons[i], b));
+    next.hud.forEach((w, i) => Object.assign(scene.hud[i], w));
+    next.points.forEach((p, i) => Object.assign(scene.points[i], p));
+    board.resize(scene.board.width, scene.board.height);
     for (const doc of scene.zones) {
       flatZones({ [doc.id]: zones[doc.id] }).forEach((zone, i) => {
         const { x, y } = instanceAt(doc, i);
-        if (zone instanceof Pile) zone.reshape({ x, y, fan: doc.fan });
-        else (zone as HandZone).reshape({ x, y, facing: doc.rotation });
+        const shared = { x, y, scale: doc.scale, step: doc.step, maxSpread: doc.maxSpread > 0 ? doc.maxSpread : undefined };
+        if (zone instanceof Pile) zone.reshape({ ...shared, fan: doc.fan });
+        else (zone as HandZone).reshape({ ...shared, radius: doc.radius, facing: doc.rotation });
       });
     }
     felt.destroy();
     felt = paintScene(board, scene, { live: true });
     for (const live of lives) live.redraw();
+    hud?.arrange(scene.hud);
+    pieceKit.relayout(newLayout ? 0 : 300);
+    if (newLayout) void call('onLayout', { name: layout?.name ?? '' });
   }
+  // A screen turned or resized: laid out again, once it has settled, if it now wants another layout.
+  let resizing = 0;
+  const watchScreen = typeof ResizeObserver !== 'undefined' && declared.layouts.length && board.parent
+    ? new ResizeObserver(() => {
+      cancelAnimationFrame(resizing);
+      resizing = requestAnimationFrame(() => { if (!ended && wantLayout() !== layout) relayout(); });
+    }) : undefined;
+  watchScreen?.observe(board.parent);
 
   /** The player chose: kept, the table laid out again if it says so, the scene told, the screen redrawn. */
   function chooseOption(doc: OptionDoc, value: string): void {
@@ -675,12 +723,22 @@ export function startGame(scene: SceneDoc, host: GameHost, seed = Math.floor(Mat
   // #region The script API: every name a script can use
   // Chips moved by hand are told to the scene's onChips - once its hooks exist.
   let toldChips: ((move: HandMove) => void) | undefined;
+  const pointNamed = (name: string) => scene.points.find((p) => p.name === name);
   const pieceKit = chipsApi(board, { chips: host.chips, animations: host.animations }, (level, text) => host.log(level, text), () => random(),
-    (move) => toldChips?.(move));
+    (move) => toldChips?.(move), pointNamed);
+  /** The scene's points, as laid out now: points.bank2 is { x, y, scale }. */
+  const pointsView: Record<string, { x: number; y: number; scale: number }> = {};
+  for (const p of declared.points) {
+    Object.defineProperty(pointsView, p.name, { get: () => { const at = pointNamed(p.name)!; return { x: at.x, y: at.y, scale: at.scale }; }, enumerable: true });
+  }
+  Object.freeze(pointsView);
+  /** Which layout the table is in: its name, or '' for the scene's own. */
+  const layoutView = Object.freeze({ get name() { return layout?.name ?? ''; } });
   const api: Record<string, unknown> = {
     ...pieceKit.api,
     game: undefined, // set below, once the game exists
     table, board, zones, state, seats,
+    points: pointsView, layout: layoutView,
     SUITS, RANKS,
     decks,
     /** The deck a card is from. */
@@ -1455,6 +1513,8 @@ export function startGame(scene: SceneDoc, host: GameHost, seed = Math.floor(Mat
     destroy() {
       finishRecord();
       ended = true;
+      watchScreen?.disconnect();
+      cancelAnimationFrame(resizing);
       offTap();
       offMove();
       offTake();

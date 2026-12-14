@@ -71,6 +71,8 @@ export interface Hud {
    * puts back a stale one.
    */
   setAvailable(id: string, available: boolean): void;
+  /** Its widgets put in their docks, in their styles, as they now say: the table laid out for another screen. */
+  arrange(widgets: readonly Pick<WidgetDoc, 'id' | 'dock' | 'style' | 'accent'>[]): void;
   save(): Record<string, Look>;
   load(saved: Record<string, Look>): void;
   reset(): void;
@@ -402,6 +404,8 @@ export function createHud(host: HTMLElement, widgets: readonly WidgetDoc[], them
   // Room for the top and bottom rows: the host's padding, which the board fits inside.
   let watch: ResizeObserver | undefined;
   let stopPad = () => {};
+  /** Forgets the room kept for the rows, and keeps it again as they are now. */
+  let repad = () => {};
   const before = { top: host.style.paddingTop, bottom: host.style.paddingBottom };
   if (options.reserve && !options.page && typeof ResizeObserver !== 'undefined') {
     const row = (prefix: string) => Math.max(0, ...DOCKS.filter((d) => d.startsWith(prefix)).map((d) => {
@@ -426,6 +430,7 @@ export function createHud(host: HTMLElement, widgets: readonly WidgetDoc[], them
       frame = requestAnimationFrame(pad);
     });
     stopPad = () => cancelAnimationFrame(frame);
+    repad = () => { kept = { top: 0, bottom: 0, w: 0, h: 0 }; pad(); };
     for (const d of DOCKS) if (d.startsWith('top') || d.startsWith('bottom')) watch.observe(docks.get(d)!);
     pad();
   }
@@ -440,6 +445,16 @@ export function createHud(host: HTMLElement, widgets: readonly WidgetDoc[], them
     },
     select(id) {
       for (const [wid, view] of views) view.el.classList.toggle('sel', wid === id);
+    },
+    arrange(list) {
+      for (const w of list) {
+        const view = views.get(w.id);
+        if (!view) continue;
+        docks.get(w.dock)?.appendChild(view.el);
+        if (view.doc.kind !== 'choice') applyStyle(view.el, view.doc.kind === 'stat' ? view.words : undefined, theme, w);
+        draw(w.id);
+      }
+      repad();
     },
     setAvailable(id, available) {
       if (available ? !unavailable.delete(id) : unavailable.has(id)) return;

@@ -143,7 +143,7 @@ export class Session {
     }, undefined, this.project.pages, this.project.scenes, compiled, this.project.theme);
     if (!started.ok) return started.problems;
     this.current = started.game;
-    if (this.board.width !== scene.board.width || this.board.height !== scene.board.height) this.board.resize(scene.board.width, scene.board.height);
+    // The board is sized by the game: the scene's, or its layout's for this screen.
     this.board.setBackground(scene.board.background);
     this.set({ scene, won: null, status: '' });
     return undefined;

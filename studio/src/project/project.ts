@@ -14,6 +14,7 @@ import { type ChipsDoc, chipProblems, newChips, readChips } from './chips.js';
 import { type ClipDoc, animationProblems, readAnimations } from './animations.js';
 import { type ParticleDoc, particleProblems, readParticle } from './particles.js';
 import { type StatDoc, readStat, statProblems } from './stats.js';
+import { type LayoutDoc, type PointDoc, layoutProblems, readLayout, readPoint } from './layouts.js';
 
 /** Bumped when a saved project needs migrating to be read. */
 /**
@@ -466,6 +467,10 @@ export interface SceneDoc {
    * `onPress(button)`.
    */
   script: string;
+  /** Named places on the table that are not zones - where chips are stacked, words floated: `points.bank2`. */
+  points: PointDoc[];
+  /** The table laid out again for narrower screens - a phone held upright: see layouts.ts. */
+  layouts: LayoutDoc[];
 }
 
 export interface ProjectDoc {
@@ -559,7 +564,7 @@ export const RESERVED_NAMES = new Set([
   'move', 'flip', 'say', 'log', 'wait', 'random', 'firstAccepting', 'canMove', 'follows', 'inSequence', 'seats',
   'whoseTurn', 'nextTurn', 'turns', 'win', 'SUITS', 'RANKS', 'cards', 'zone', 'from', 'index', 'top', 'spawn', 'destroy',
   'decks', 'deckOf', 'self', 'showPage', 'hidePage', 'goto', 'pages', 'onShow', 'onHide', 'float', 'banner', 'glow',
-  'burst', 'options', 'setOption', 'onOption', 'record', 'stats', 'allTime', 'onEvent', 'lose', 'onLose', 'chips', 'animate', 'fidget', 'allTimeLoaded',
+  'burst', 'options', 'setOption', 'onOption', 'record', 'stats', 'allTime', 'onEvent', 'lose', 'onLose', 'chips', 'animate', 'fidget', 'allTimeLoaded', 'points', 'layout', 'onLayout',
   'setup', 'onTap', 'onMove', 'isWon', 'onWin', 'onTurn', 'onTurnEnd', 'onRound', 'onPhase', 'aiTurn', 'onPress', 'onEnter', 'onLeave', 'onEmpty',
   // JavaScript
   'break', 'case', 'catch', 'class', 'const', 'continue', 'debugger', 'default', 'delete', 'do', 'else', 'export',
@@ -710,7 +715,7 @@ function onTap(card, zone) {
 /** A scene with nothing in it, for making things outside one. */
 export const EMPTY_SCENE: SceneDoc = {
   id: '', name: '', board: { width: 480, height: 720, background: '#13463a' }, zones: [], labels: [], buttons: [], hud: [], hudLayout: 'around', wonPage: '', firstSeat: '', phases: [], viewer: 'turn', links: [], mirror: { option: '', value: '' }, seats: [],
-  decks: [], tutorials: [], script: '',
+  decks: [], tutorials: [], script: '', points: [], layouts: [],
 };
 
 export function newSeat(scene: SceneDoc): SeatDoc {
@@ -741,7 +746,7 @@ export function newScene(name: string, board: BoardDoc): SceneDoc {
     zones: [{ ...newZone(EMPTY_SCENE, 'pile', board.width / 2, board.height / 2), id: 'stock', facing: 'down' }],
     labels: [], buttons: [], hud: [], hudLayout: 'around', wonPage: '', firstSeat: '', phases: [], viewer: 'turn', links: [], mirror: { option: '', value: '' }, seats: [],
     decks: [{ ...newDeck(), startsIn: 'stock' }], tutorials: [],
-    script: STARTER_SCRIPT,
+    script: STARTER_SCRIPT, points: [], layouts: [],
   };
 }
 
@@ -921,6 +926,8 @@ function readScene(raw: Record<string, unknown>): SceneDoc {
     decks: readDecks(raw),
     tutorials: list(raw['tutorials']).map((t) => readTutorial(t, newId('tu'))),
     script: str(raw['script'], ''),
+    points: list(raw['points']).map(readPoint).filter((x): x is PointDoc => !!x),
+    layouts: list(raw['layouts']).map((l) => readLayout(l, { width: num(board['width'], 480), height: num(board['height'], 720), background: '' }, newId('ly'))),
   };
 }
 

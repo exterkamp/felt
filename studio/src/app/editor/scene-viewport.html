@@ -4,7 +4,7 @@
     [style.left.px]="overlay().left" [style.top.px]="overlay().top"
     [style.width.px]="overlay().width" [style.height.px]="overlay().height">
     @for (h of handles(); track h.key) {
-      <div class="handle" [class.selected]="h.selected" [class.copy]="h.copy" [class.label]="h.label" [style.--seat]="h.color"
+      <div class="handle" [class.selected]="h.selected" [class.copy]="h.copy" [class.label]="h.label" [class.point]="h.point" [style.--seat]="h.color"
         [style.left.px]="h.x * overlay().scale" [style.top.px]="h.y * overlay().scale"
         [style.width.px]="h.w * overlay().scale" [style.height.px]="h.h * overlay().scale"
         [style.transform]="h.angle ? 'rotate(' + h.angle + 'deg)' : null"
@@ -57,6 +57,15 @@
   } @else {
     <div class="overlay-bar top" role="toolbar" aria-label="Viewport">
       <span class="chip"><span class="material-symbols-outlined" aria-hidden="true">crop_free</span>{{ sceneSize() }}</span>
+      @if (store.declared()?.layouts?.length) {
+        <label class="chip layout-chip" [class.on]="!!store.layout()" matTooltip="The layout being edited: what you move or resize is kept in it (World Settings › Layouts)" matTooltipShowDelay="400">
+          <span class="material-symbols-outlined" aria-hidden="true">{{ store.layout() ? 'stay_current_portrait' : 'desktop_windows' }}</span>
+          <select class="snap" aria-label="Layout being edited" (change)="store.editLayout($any($event.target).value || null)">
+            <option value="" [selected]="!store.layout()">Scene's own</option>
+            @for (l of store.declared()!.layouts; track l.id) { <option [value]="l.id" [selected]="store.layout()?.id === l.id">{{ l.name }}</option> }
+          </select>
+        </label>
+      }
       @if (store.page(); as p) {
         <span class="chip page-chip"><span class="material-symbols-outlined" aria-hidden="true">web</span>Page: {{ p.name }}
           <button class="ue-btn flat icon" type="button" (click)="store.editPage(null)" aria-label="Close the page: back to the scene" matTooltip="Back to the scene" matTooltipShowDelay="400">

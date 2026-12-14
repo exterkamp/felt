@@ -29,6 +29,8 @@ interface Handle {
   color: string | null;
   /** Turned, in degrees: a label's rotation. */
   angle: number;
+  /** A point: drawn as a target, not a box. */
+  point?: boolean;
 }
 
 const SNAPS = [0, 5, 10, 20];
@@ -97,6 +99,14 @@ export class SceneViewport {
       out.push({
         key: `l:${l.id}`, sel: { kind: 'label', id: l.id }, x: l.x - w / 2, y: l.y - h / 2, w, h,
         tag: l.name || null, selected: sel?.kind === 'label' && sel.id === l.id, copy: false, label: true, color: null, angle: l.angle,
+      });
+    }
+    // Points: a small target each, its name beside it - what is put at it in play is drawn there.
+    for (const p of s.points) {
+      const r = 12;
+      out.push({
+        key: `p:${p.name}`, sel: { kind: 'point', id: p.name }, x: p.x - r, y: p.y - r, w: r * 2, h: r * 2,
+        tag: p.name, selected: sel?.kind === 'point' && sel.id === p.name, copy: false, label: false, color: null, angle: 0, point: true,
       });
     }
     for (const b of s.buttons) {
@@ -173,6 +183,8 @@ export class SceneViewport {
     if (seat) return `seat ${seat.id} · ${seat.kind === 'ai' ? 'computer' : 'person'}`;
     const deck = this.store.deck();
     if (deck) return `deck ${deck.id}${deck.startsIn ? ` · starts in ${deck.startsIn}` : ''}`;
+    const pt = this.store.point();
+    if (pt) return `point ${pt.name} · ${pt.x}, ${pt.y} · ×${pt.scale}`;
     const w = this.store.widget();
     return w ? `screen ${w.kind} ${w.name} · ${w.dock}` : null;
   });

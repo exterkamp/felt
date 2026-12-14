@@ -627,6 +627,38 @@ under 44px, cards drawn under 40px. Previews reload as you edit. Which
 devices are shown is an editor preference, kept in this browser, not in
 the project (`app/shared/device-preview.ts`, `app/editor/devices-panel.ts`).
 
+## Layouts for every screen
+
+A scene has one set of things - zones, felt marks, screen widgets, points -
+and its own layout of them. A **layout** (World Settings › Layouts) is that
+same set laid out again for a narrower screen: `{ name, maxAspect, board,
+zones, labels, widgets, points }` in `project/layouts.ts`, keeping only what
+it changes - a zone's place, gaps, step, fan and card size; a mark's place,
+size, turn, curve, or that it is not shown; a widget's dock and style; a
+point's place and size. Nothing is added or taken away, so scripts find the
+same names in every layout.
+
+A game uses the narrowest layout its screen fits (`layoutFor`: at most
+`maxAspect` as wide as tall), or the scene's own on a wider screen, and lays
+the table out again whenever the screen crosses over - a phone turned, a
+window resized - mid-hand: the board resized, zones reshaped (their cards
+follow), the felt repainted, widgets re-docked, stacks at points moved and
+resized, and the scene's `onLayout({ name })` told. Scripts read
+`layout.name`.
+
+**Points** (World Settings › Points; targets in the viewport) are named
+places that are not zones: `points.bank2` is `{ x, y, scale }`, and
+`chips.stack('bank2', { at: 'bank2' })` stacks chips there, drawn at the
+point's scale, moved with it by a layout.
+
+In the editor, choosing a layout (World Settings, or the viewport's toolbar)
+shows the scene as it lays it out; whatever is moved or resized then - the
+table's size too - is kept in the layout, and Details says what it keeps of
+the selection, with a button to put it back as the scene's own. Blackjack
+has a Tall layout for a phone held up: the dealer at the top, the computer
+players down either side drawn smaller, your seat across the bottom drawn
+larger still, the numbers in one small row.
+
 ## Nothing implicit
 
 Everything that shapes a game is declared, and visible where it is
