@@ -107,20 +107,22 @@ function tallGeo(): Geo {
   const THEM = 0.9;
   // Each computer seat: which way it faces (in toward the table's middle), where its bet is, its bank (its
   // columns run rightwards from there, below its spots) and its toys - all kept on the board's narrow width.
-  const theirs: [number, Point, Point, Point][] = [
+  // The two either side of you sit out wide, their side spots clear of your hand; their cards in front of them,
+  // clear of the next seat's spots.
+  const theirs: [number, Point, Point, Point, Point?][] = [
     [-50, { x: 128, y: 452 }, { x: 40, y: 572 }, { x: 34, y: 516 }],
-    [-18, { x: 206, y: 612 }, { x: 150, y: 732 }, { x: 96, y: 702 }],
-    [18, { x: 474, y: 612 }, { x: 470, y: 732 }, { x: 610, y: 706 }],
+    [-18, { x: 178, y: 612 }, { x: 150, y: 732 }, { x: 96, y: 702 }, { x: 258, y: 516 }],
+    [18, { x: 502, y: 612 }, { x: 470, y: 732 }, { x: 610, y: 706 }, { x: 422, y: 516 }],
     [50, { x: 552, y: 452 }, { x: 560, y: 572 }, { x: 646, y: 516 }],
   ];
-  const seat = ([deg, main, bank, toys]: [number, Point, Point, Point]): SeatSpec => {
+  const seat = ([deg, main, bank, toys, at]: [number, Point, Point, Point, Point?]): SeatSpec => {
     const a = (deg * Math.PI) / 180;
     const out = { x: Math.sin(a), y: Math.cos(a) };
     const back = (r: number) => ({ x: main.x + out.x * r, y: main.y + out.y * r });
-    return { deg, k: THEM, main, at: back(-112 * THEM), bank, name: { x: bank.x + 30, y: bank.y + 40 }, toys };
+    return { deg, k: THEM, main, at: at ?? back(-112 * THEM), bank, name: { x: bank.x + 30, y: bank.y + 40 }, toys };
   };
   const bank = { x: hub.x - 2.5 * 40 * YOU * 1.12, y: 1000 };
-  const you: SeatSpec = { deg: 0, k: YOU, main: { x: hub.x, y: 832 }, at: { x: hub.x + 14, y: 664 }, bank, name: { x: bank.x - 62, y: bank.y - 10 }, toys: 1 };
+  const you: SeatSpec = { deg: 0, k: YOU, main: { x: hub.x, y: 832 }, at: { x: hub.x + 12, y: 664 }, bank, name: { x: bank.x - 62, y: bank.y - 10 }, toys: 1 };
   return {
     board: { width: 680, height: 1060 }, hub,
     ring: { pays: 390, insIn: 414, insOut: 448, ins: 431, rule: 474 },
@@ -571,6 +573,8 @@ async function round(t) {
   // Bets open for everyone at once: the others bet as you do - and fidget once they have.
   let theyBet = false;
   const theirs = betsByComputers(t).then(() => { theyBet = true; startFidgets(); });
+  // The table started again while they bet (Start Fresh mid-bet): their betting stops, and nothing waits on it to hear so.
+  theirs.catch((e) => { if (e !== STALE) log('The table stopped: ' + (e && e.stack ? e.stack : e)); });
   // Your chips are yours to move while bets are open: bank to spot and back, set down by hand, never thrown.
   chips.drag(yourSpots(), { throw: false });
   await ask(t, 'bet', null, 'Bets open - drag chips from your bank onto the big circle, and onto side bets if you like. Then Deal.');

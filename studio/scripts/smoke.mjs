@@ -50,7 +50,13 @@ socket.addEventListener('message', (e) => {
   const m = JSON.parse(e.data);
   if (pending.has(m.id)) { pending.get(m.id)(m); pending.delete(m.id); return; }
   if (m.method === 'Runtime.exceptionThrown') errors.push((m.params.exceptionDetails.exception?.description ?? m.params.exceptionDetails.text).split('\n')[0]);
-  if (m.method === 'Runtime.consoleAPICalled' && m.params.type === 'error') errors.push(m.params.args.map((a) => a.value ?? a.description).join(' '));
+  if (m.method === 'Runtime.consoleAPICalled' && m.params.type === 'error') {
+    // An object logged is said by what is in it, not as "Object" - and said where it happened, among the checks.
+    const say = (a) => a.value ?? (a.preview ? `${a.description} {${a.preview.properties.map((p) => `${p.name}: ${p.value}`).join(', ')}}` : a.description);
+    const text = m.params.args.map(say).join(' ');
+    errors.push(text);
+    console.log(`  !!   ${text.slice(0, 400)}`);
+  }
 });
 const send = (method, params = {}) => new Promise((r) => { pending.set(id, r); socket.send(JSON.stringify({ id: id++, method, params })); });
 const evaluate = async (expression) => {

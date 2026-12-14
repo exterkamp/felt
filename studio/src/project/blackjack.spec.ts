@@ -177,6 +177,33 @@ describe('the Blackjack example', () => {
     expect(scene.board).toMatchObject({ width: 1280, height: 860 });
   });
 
+  it('deals no hand over another seat\'s bets, in either layout', () => {
+    const scene = blackjack().scenes[0];
+    const W = 60, H = 84;
+    const over: string[] = [];
+    for (const layout of [undefined, ...scene.layouts]) {
+      const s = laidOut(scene, layout);
+      const at = (name: string) => s.points.find((x) => x.name === name)!;
+      for (const hand of s.zones.filter((z) => z.id.startsWith('hand'))) {
+        const i = Number(hand.id.slice(4));
+        const k = hand.scale;
+        // Three cards fanned: the hand a seat most often holds.
+        const box = { l: hand.x - (W / 2) * k, r: hand.x + 2 * hand.step + (W / 2) * k, t: hand.y - (H / 2) * k, b: hand.y + (H / 2) * k };
+        for (let j = 0; j < 5; j++) {
+          if (j === i) continue;
+          for (const spot of ['main', 'pairs', 'plus3', 'ladies', 'buster']) {
+            const p = at(spot + j);
+            const r = (spot === 'main' ? 36 : 25) * p.scale;
+            const dx = Math.max(box.l - p.x, 0, p.x - box.r);
+            const dy = Math.max(box.t - p.y, 0, p.y - box.b);
+            if (Math.hypot(dx, dy) < r + 2) over.push(`${layout?.name ?? 'Wide'}: hand ${i} over ${spot}${j} by ${Math.round(r - Math.hypot(dx, dy))}`);
+          }
+        }
+      }
+    }
+    expect(over).toEqual([]);
+  });
+
   it('stacks its chips at points, so a layout moves them', () => {
     const scene = blackjack().scenes[0];
     const names = new Set(scene.points.map((x) => x.name));
