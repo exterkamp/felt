@@ -53,6 +53,43 @@ nothing at all. It is 21 kB gzipped, with no dependencies.
 - **A real engine.** One loop, scenes, the page lifecycle, lost-context
   recovery, and a deterministic simulation for lockstep multiplayer.
 
+## felt studio
+
+[`studio/`](studio/README.md) is an editor for making whole games on felt
+in the browser, with no code outside it. You lay out the table, script its
+rules, design its menus, play it, and export it as a web page or a desktop
+app.
+
+<table>
+  <tr>
+    <td><img src="docs/images/studio-editor.png" width="420" alt="The studio editing the Blackjack table: the outliner on the left, the table in the viewport, the selected widget's details on the right"></td>
+    <td><img src="docs/images/studio-blackjack-phone.png" width="150" alt="Blackjack on a phone held upright: the dealer at the top, four computer players down the sides, your larger seat across the bottom"></td>
+  </tr>
+</table>
+
+- **A scene is a table of declared things.** It has zones with their
+  rules, felt markings, screen widgets, seats and decks. Each one can have
+  its own script hooks (`onTap`, `onPress`, `aiTurn`, ...).
+- **Pages and flow.** Menus, rules and game-over pages are linked in a
+  graph, so every way a player can move between screens is visible.
+- **Editors for everything a game needs**: decks of any kind (cards of
+  your own, numbers, colours), a chip set with its physics, canned
+  animations, particles, tutorials, statistics and the UI theme.
+- **Every screen.** The Devices tab plays the game on several phones,
+  tablets and laptops at once. A scene can have **layouts** for narrower
+  screens, such as a phone held upright, which move and resize its things
+  without adding or removing any. A game lays itself out again when the
+  phone turns, even mid-hand.
+- **Examples made in it**: Klondike, Crazy Eights, Go Fish, Prism, Hot
+  Streak, and Blackjack at a full table. In Blackjack you bet by dragging
+  chips onto the felt while the computer players bet theirs, with side bets
+  and splits.
+
+```bash
+cd studio && npm install
+scripts/serve.sh               # the studio at localhost:4392 (PORT=... for another)
+```
+
 ## Fast
 
 Measured by the bench (`demo/bench.html`) against
@@ -133,7 +170,7 @@ table.draggable();
 
 ```bash
 npm install && npm run demo    # the demos at localhost:4390
-npm test                       # typecheck and 440 specs
+npm test                       # typecheck and 564 specs
 ```
 
 **[The guide](docs/guide.md)** covers each part in depth.

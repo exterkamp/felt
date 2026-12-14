@@ -31,13 +31,18 @@ cd studio && npx ng test --watch=false                            # unit specs
   utilitarian:
   - `menu/` - the Project Browser: categories, a grid of project tiles with
     layout thumbnails, the chosen one's details, New Project along the bottom.
-  - `editor/` - menu bar and toolbar (Play/Stop); a left drawer (Place,
-    Scenes, Outliner); the centre's documents (Viewport, Script) over a
-    collapsible Output Log; a right drawer (Details, World Settings,
-    Reference); a status bar with the drawer toggles. Drawers and the log
-    resize and close, and the layout is kept in localStorage. On a phone the
-    drawers slide over the viewport. `EditorStore` holds the project, the
-    selection, undo, saving and the log.
+  - `editor/` - menu bar and toolbar (the scene, Play/Stop, Export); a left
+    drawer (Outliner: Place, Seats, Decks, Scenes, Pages); the centre's
+    documents over a collapsible Output Log - Viewport, Devices, UI Design,
+    Particles, Statistics, Flow, Tutorials, Decks, Chips, Animations, and a
+    tab for each open script; a right drawer (Details, World Settings,
+    Build, Reference); a status bar with the drawer toggles. The Viewport's
+    toolbar shows the board's size and which layout is shown (the scene's
+    own, or one for a narrower screen), with Routes and the grid beside it.
+    Drawers and the log resize and close, and the arrangement is kept in
+    localStorage. On a phone the drawers slide over the viewport.
+    `EditorStore` holds the project, the selection, the layout being
+    edited, undo, saving and the log.
   - `play/` - a game on its own page.
 
 Material is used for dialogs, menus, tooltips and snack bars. Property rows
@@ -657,7 +662,8 @@ table's size too - is kept in the layout, and Details says what it keeps of
 the selection, with a button to put it back as the scene's own. Blackjack
 has a Tall layout for a phone held up: the dealer at the top, the computer
 players down either side drawn smaller, your seat across the bottom drawn
-larger still, the numbers in one small row.
+larger still, the numbers in one small row. Its spec checks that no hand of
+three cards is dealt over another seat's betting circles, in either layout.
 
 ## Nothing implicit
 
