@@ -111,6 +111,7 @@ export const HUD_CSS = `
 .felt-hud__button:disabled, .felt-hud__button.is-disabled { opacity: 0.4; cursor: default; }
 .felt-hud__button:focus-visible, .felt-hud__button.is-focus { outline: 2px solid #fff; outline-offset: 2px; }
 .felt-hud.edit .felt-hud__w { cursor: pointer; }
+.felt-hud.edit .felt-hud__w.felt-hud__later { opacity: 0.45; }
 .felt-hud.edit .felt-hud__w.sel { outline: 2px solid #f39c1f; outline-offset: 2px; }
 .felt-hud.edit .felt-hud__dock { outline: 1px dashed rgb(255 255 255 / 0.10); min-height: 20px; min-width: 20px; }
 .felt-page { pointer-events: auto; z-index: 5; animation: felt-page-in 160ms ease-out; }
@@ -231,7 +232,9 @@ export function createHud(host: HTMLElement, widgets: readonly WidgetDoc[], them
     return [dock, el];
   }));
 
-  const fresh = (): Look => ({ text: null, value: null, visible: true, enabled: true });
+  const hiddenAtStart = new Set(widgets.filter((w) => w.hidden && !options.edit).map((w) => w.id));
+  /** A widget as it starts: as declared - shown, unless it is hidden at the start (never in the editor). */
+  const fresh = (id?: string): Look => ({ text: null, value: null, visible: !id || !hiddenAtStart.has(id), enabled: true });
   const looks = new Map<string, Look>();
   const unavailable = new Set<string>();
   const views = new Map<string, { el: HTMLElement; words: HTMLElement; number?: HTMLElement; doc: WidgetDoc; segments?: HTMLButtonElement[];
@@ -240,10 +243,12 @@ export function createHud(host: HTMLElement, widgets: readonly WidgetDoc[], them
   let last: Record<string, string> = {};
 
   for (const doc of widgets) {
-    looks.set(doc.id, fresh());
+    looks.set(doc.id, fresh(doc.id));
     const el = document.createElement(doc.kind === 'button' ? 'button' : 'div');
     el.className = `felt-hud__w felt-hud__${doc.kind}`;
     el.dataset['widget'] = doc.id;
+    // Hidden at the start: in the editor, there - faded - so it can be picked and changed.
+    if (options.edit && doc.hidden) el.classList.add('felt-hud__later');
     let words: HTMLElement = el;
     let number: HTMLElement | undefined;
     if (doc.kind === 'stat') {
@@ -454,11 +459,11 @@ export function createHud(host: HTMLElement, widgets: readonly WidgetDoc[], them
     },
     save: () => Object.fromEntries([...looks].map(([id, look]) => [id, { ...look }])),
     load(saved) {
-      for (const id of looks.keys()) looks.set(id, { ...fresh(), ...saved[id] });
+      for (const id of looks.keys()) looks.set(id, { ...fresh(id), ...saved[id] });
       for (const id of views.keys()) draw(id);
     },
     reset() {
-      for (const id of looks.keys()) looks.set(id, fresh());
+      for (const id of looks.keys()) looks.set(id, fresh(id));
       for (const id of views.keys()) draw(id);
     },
     destroy() {

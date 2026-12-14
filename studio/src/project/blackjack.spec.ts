@@ -2,6 +2,7 @@ import { describe, expect, it } from 'vitest';
 import { BLACKJACK_RULES, blackjack } from './example-blackjack';
 import { compileScene, describeProblem } from './compile';
 import { exportProblems } from './export';
+import { readProject } from './project';
 
 // The rules are the script's own: its rules region, run alone.
 const rules = new Function(`${BLACKJACK_RULES}\nreturn { handTotal, isNatural, perfectPairs, twentyOnePlus3, luckyLadies, buster, basicStrategy, decide };`)() as {
@@ -116,5 +117,14 @@ describe('the Blackjack example', () => {
     expect(scene.zones.filter((z) => z.id.startsWith('hand')).map((z) => z.repeat)).toEqual([4, 4, 4, 4, 4]);
     expect(scene.hud.filter((w) => w.kind === 'button' && w.dock === 'bottom').map((w) => w.name)).toEqual(
       ['chip5', 'chip25', 'chip100', 'clearBets', 'rebet', 'deal', 'hit', 'stand', 'double', 'split', 'surrender', 'insure', 'noInsure']);
+  });
+
+  it('its buttons are hidden at the start, and stay so through a save and a load', () => {
+    const p = blackjack();
+    const bottom = p.scenes[0].hud.filter((w) => w.dock === 'bottom');
+    expect(bottom.every((w) => w.hidden)).toBe(true);
+    const back = readProject(JSON.parse(JSON.stringify(p)));
+    expect(back.scenes[0].hud.filter((w) => w.hidden).length).toBe(bottom.length);
+    expect(back.scenes[0].hud.find((w) => w.name === 'payButton')!.hidden).toBeUndefined();
   });
 });

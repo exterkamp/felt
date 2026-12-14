@@ -220,6 +220,11 @@ export interface WidgetDoc {
   action: string;
   /** Its own script: `onPress`. */
   script: string;
+  /**
+   * Not shown when the game starts - a button for later, an answer to a question not yet asked. A script
+   * shows it (`hit.visible = true`). The editor shows it all the same, faded.
+   */
+  hidden?: boolean;
 }
 
 /**
@@ -827,6 +832,7 @@ function readWidget(o: Record<string, unknown>): WidgetDoc {
     columns: o['columns'] === 'game' || o['columns'] === 'all' ? o['columns'] : 'both', onRise: str(o['onRise'], ''), onFall: str(o['onFall'], ''),
     // An action is one of the kinds, or none: nothing else means anything.
     action: /^(close|undo|redo|show:.+|scene:.+|tutorial:.+)$/.test(str(o['action'], '')) ? str(o['action'], '') : '', script: str(o['script'], ''),
+    ...(o['hidden'] === true ? { hidden: true } : {}),
   };
 }
 

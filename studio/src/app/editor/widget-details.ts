@@ -109,6 +109,11 @@ const DOCK_TITLES: Record<Dock, string> = {
             <div class="val"><input id="u-value" class="ue-input mono" [value]="w.value" (input)="store.updateWidget(w.id, { value: value($event) })" (change)="store.commit()" autocomplete="off" spellcheck="false" /></div>
           }
           @for (p of problems(); track p) { <p class="wide error" role="alert">{{ p }}</p> }
+          <label for="u-hidden">At the Start</label>
+          <div class="val">
+            <label class="check"><input id="u-hidden" type="checkbox" class="ue-check" [checked]="!!w.hidden"
+              (change)="store.updateWidget(w.id, { hidden: $any($event.target).checked || undefined }, true)" />Hidden - a script shows it</label>
+          </div>
           <p class="wide hint" style="margin:0">
             Words in <code>{{ '{' }}braces{{ '}' }}</code> are worked out as the game goes:
             <code>{{ '{' }}state.moves{{ '}' }}</code>, <code>{{ '{' }}stock.size{{ '}' }}</code>, <code>{{ '{' }}whoseTurn()?.title{{ '}' }}</code>,

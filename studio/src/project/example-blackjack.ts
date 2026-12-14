@@ -718,7 +718,8 @@ function screen(paytables: string): WidgetDoc[] {
     stats: [], columns: 'both', onRise: '', onFall: '', action: '', script: '', ...o,
   });
   const button = (name: string, text: string, call: string, style = 'primary') =>
-    w({ name, kind: 'button', style, dock: 'bottom', text, script: `function onPress() {\n  ${call};\n}\n` });
+    // Hidden at the start: the table shows each group of them when it asks.
+    w({ name, kind: 'button', style, dock: 'bottom', text, hidden: true, script: `function onPress() {\n  ${call};\n}\n` });
   return [
     w({ name: 'bankStat', kind: 'stat', dock: 'top-left', text: 'Bank', value: '{state.bank ?? 0}', accent: '#7fd18b', onRise: 'gain', onFall: 'loss' }),
     w({ name: 'betStat', kind: 'stat', dock: 'top-left', text: 'Bet', value: '{state.inPlay ?? 0}', accent: '#ffd166' }),
