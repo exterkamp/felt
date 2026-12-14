@@ -58,6 +58,11 @@ export interface ToastOptions {
   dismissible?: boolean;
   /** Extra class names on the element. */
   className?: string;
+  /**
+   * CSS declarations over its default look - `{ 'font-family': …, background: … }` - for a game
+   * drawing its banners in its own style. Its position and motion stay the toaster's.
+   */
+  style?: Readonly<Record<string, string>>;
 }
 
 export interface FloatOptions {
@@ -72,6 +77,8 @@ export interface FloatOptions {
   /** As for banners; default false: a "+10" is usually said by the score. */
   announce?: boolean | Politeness | string;
   className?: string;
+  /** CSS declarations over its default look, as for a banner. Not `transform` or `opacity`: those are its rise. */
+  style?: Readonly<Record<string, string>>;
 }
 
 /** A toast asked for. */
@@ -353,6 +360,7 @@ export class Toaster {
         font: `700 ${options.size ?? 22}px/1 ${DISPLAY_FONT}`, color: options.color ?? '#ffd166',
         whiteSpace: 'nowrap', textShadow: '0 1px 0 #000, 0 0 6px rgba(0,0,0,0.6)', willChange: 'transform, opacity',
       } as Partial<CSSStyleDeclaration>);
+      dress(el, options.style);
       el.textContent = state.text;
       this.layer.appendChild(el);
       return el;
@@ -367,6 +375,7 @@ export class Toaster {
       letterSpacing: state.place === 'center' ? '0.04em' : undefined,
       pointerEvents: options.dismissible === false ? 'none' : 'auto', cursor: 'pointer', willChange: 'transform, opacity',
     } as Partial<CSSStyleDeclaration>);
+    dress(el, options.style);
     const words = document.createElement('span');
     words.textContent = state.text;
     const count = document.createElement('span');
@@ -383,6 +392,14 @@ export class Toaster {
     // In arrival order within its place, the oldest at the edge.
     this.stacks[state.place as Exclude<ToastPlace, 'float'>].appendChild(el);
     return el;
+  }
+}
+
+/** A game's own look over the default one - all but what places and moves it. */
+function dress(el: HTMLElement, style: Readonly<Record<string, string>> | undefined): void {
+  if (!style) return;
+  for (const [name, value] of Object.entries(style)) {
+    if (name !== 'transform' && name !== 'opacity' && name !== 'position' && name !== 'left' && name !== 'top') el.style.setProperty(name, value);
   }
 }
 

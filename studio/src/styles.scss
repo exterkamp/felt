@@ -1,0 +1,135 @@
+@use '@angular/material' as mat;
+
+// felt studio's look, after Unreal Editor's: a neutral dark-grey workshop,
+// dense and utilitarian. The board is the main thing on screen; drawers on
+// either side hold the outliner and the details. Small type (12px), 22px
+// controls, hairline borders, blue for a selected row, orange for a
+// selection in the viewport.
+//
+// Material is kept for what it is best at here - dialogs, menus, tooltips,
+// snack bars - themed dark and neutral. The editor's property rows are the
+// plain controls below (.ue-*): a mat-form-field cannot get this dense.
+
+// Every face the engine and the screen letter in - the same four an exported game declares.
+@font-face { font-family: 'Cinzel'; src: url('/fonts/cinzel-latin.woff2') format('woff2'); font-weight: 400 900; font-display: swap; }
+@font-face { font-family: 'Jost'; src: url('/fonts/jost-latin.woff2') format('woff2'); font-weight: 300 700; font-display: swap; }
+@font-face { font-family: 'Archivo'; src: url('/fonts/archivo-latin.woff2') format('woff2'); font-weight: 500 700; font-display: swap; }
+@font-face { font-family: 'Schoolbell'; src: url('/fonts/schoolbell-latin.woff2') format('woff2'); font-weight: 400; font-display: swap; }
+
+html {
+  height: 100%;
+  // Dark on purpose. A dark-only theme also emits plain colours rather than
+  // light-dark(), which older browsers (Chrome before 123) cannot read.
+  color-scheme: dark;
+  @include mat.theme((
+    color: (primary: mat.$azure-palette, tertiary: mat.$orange-palette, theme-type: dark),
+    typography: (plain-family: 'Roboto, "Segoe UI", system-ui, sans-serif', brand-family: 'Roboto, "Segoe UI", system-ui, sans-serif'),
+    density: -1,
+  ));
+  @include mat.strong-focus-indicators();
+  // Material's surfaces in the editor's greys, so its dialogs and menus sit in.
+  @include mat.theme-overrides((
+    surface: #1a1a1a,
+    surface-container-lowest: #101010,
+    surface-container-low: #1c1c1c,
+    surface-container: #242424,
+    surface-container-high: #2b2b2b,
+    surface-container-highest: #333333,
+    on-surface: #d4d4d4,
+    on-surface-variant: #a0a0a0,
+    outline: #5a5a5a,
+    outline-variant: #3a3a3a,
+  ));
+
+  // --- the editor's own tokens ---------------------------------------------
+  --ue-bg: #151515;          // behind everything; the viewport's surround
+  --ue-panel: #242424;       // drawer bodies
+  --ue-panel-2: #2b2b2b;     // category headers, alternate rows
+  --ue-header: #1a1a1a;      // tab strips, toolbars
+  --ue-input: #0f0f0f;       // fields
+  --ue-line: #0b0b0b;        // hairlines between panels
+  --ue-line-2: #3a3a3a;      // borders on controls
+  --ue-text: #c8c8c8;
+  --ue-text-2: #8c8c8c;      // labels
+  --ue-text-3: #616161;      // hints
+  --ue-hover: #343434;
+  --ue-select: #0e5fbd;      // a selected row
+  --ue-select-2: #16406e;    // a selected row, not focused
+  --ue-accent: #1a8cff;      // focus, active tab
+  --ue-orange: #f39c1f;      // selection in the viewport
+  --ue-play: #3fae4a;        // the Play button
+  --ue-danger: #e5534b;
+  --ue-warn: #d7a23f;
+  --ue-mono: ui-monospace, 'Cascadia Mono', 'SF Mono', Menlo, Consolas, monospace;
+  --ue-felt: #13463a;
+  --ue-row: 22px;            // a control's height
+}
+
+body {
+  margin: 0;
+  height: 100%;
+  background: var(--ue-bg);
+  color: var(--ue-text);
+  font: 12px/1.35 Roboto, 'Segoe UI', system-ui, sans-serif;
+}
+
+* { box-sizing: border-box; }
+
+// --- dense controls --------------------------------------------------------
+
+.ue-input, .ue-select, textarea.code {
+  font: inherit;
+  color: var(--ue-text);
+  background: var(--ue-input);
+  border: 1px solid var(--ue-line-2);
+  border-radius: 2px;
+  min-width: 0;
+  &:hover { border-color: #4a4a4a; }
+  &:focus { outline: none; border-color: var(--ue-accent); }
+}
+.ue-input, .ue-select { height: var(--ue-row); padding: 0 5px; width: 100%; }
+.ue-input[type='number'] { font-variant-numeric: tabular-nums; }
+.ue-select { padding-inline-end: 2px; }
+.ue-select option { background: var(--ue-panel); }
+input[type='color'].ue-color { width: 100%; height: var(--ue-row); padding: 1px 2px; background: var(--ue-input); border: 1px solid var(--ue-line-2); border-radius: 2px; }
+input[type='checkbox'].ue-check { accent-color: var(--ue-accent); width: 14px; height: 14px; margin: 0; }
+
+.ue-btn {
+  display: inline-flex; align-items: center; gap: 4px;
+  height: var(--ue-row); padding: 0 8px;
+  font: inherit; color: var(--ue-text); white-space: nowrap; cursor: pointer;
+  background: #333; border: 1px solid #1c1c1c; border-radius: 2px;
+  &:hover:not(:disabled) { background: #3d3d3d; }
+  &:active:not(:disabled) { background: #2a2a2a; }
+  &:disabled { opacity: 0.4; cursor: default; }
+  &:focus-visible { outline: 1px solid var(--ue-accent); outline-offset: 1px; }
+  &.flat { background: transparent; border-color: transparent; &:hover:not(:disabled) { background: var(--ue-hover); } }
+  &.icon { padding: 0 3px; }
+  &.primary { background: var(--ue-select); border-color: #0a4a94; color: #fff; &:hover:not(:disabled) { background: #1670d6; } }
+  &.play { background: transparent; color: var(--ue-play); border-color: transparent; &:hover:not(:disabled) { background: var(--ue-hover); } }
+  &.danger { color: var(--ue-danger); }
+  &.on { background: var(--ue-select-2); border-color: var(--ue-select); color: #fff; }
+}
+.ue-btn .material-symbols-outlined { font-size: 16px; }
+
+// Code: rules and scripts. Material has no code editor.
+textarea.code {
+  width: 100%;
+  font: 12px/1.5 var(--ue-mono);
+  tab-size: 2;
+  white-space: pre;
+  overflow: auto;
+  resize: vertical;
+  padding: 4px 6px;
+  color: #dcdcdc;
+}
+
+// The engine's canvas, made by felt inside a stage element (not a component of ours).
+.felt-stage canvas { box-shadow: 0 0 0 1px #000, 0 4px 24px rgb(0 0 0 / 0.6); }
+
+.material-symbols-outlined { font-size: 16px; line-height: 1; }
+
+// Scrollbars: thin and grey, as the editor's are.
+* { scrollbar-width: thin; scrollbar-color: #4a4a4a transparent; }
+
+.visually-hidden { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }

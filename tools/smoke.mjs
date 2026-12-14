@@ -83,9 +83,19 @@ const until = async (expression, ms = 30000) => {
   }
   return false;
 };
+/**
+ * Goes to a page (or reloads this one) and waits for `ready` - on the new page. CDP answers a reload, and can
+ * answer a navigation, before the old page is gone: a ready check alone can pass on the page being left, and
+ * the next evaluate then lands on the new one half loaded. So the old page is marked first, and ready waits
+ * for a page without the mark.
+ */
+const go = async (url, ready, ms) => {
+  try { await evaluate('window.__smokeLeaving = true'); } catch {}
+  await send(url ? 'Page.navigate' : 'Page.reload', url ? { url } : {});
+  return until(`!window.__smokeLeaving && (${ready})`, ms);
+};
 const open = async (path, ready = '!!window.__felt') => {
-  await send('Page.navigate', { url: `${host}/${path}` });
-  if (!await until(ready)) {
+  if (!await go(`${host}/${path}`, ready)) {
     console.log(`  FAIL ${path} never came up`);
     done(1);
   }
@@ -98,17 +108,14 @@ await send('Emulation.setDeviceMetricsOverride', { width: 412, height: 915, devi
 console.log(`smoking ${host}`);
 
 // --- the index, and the way back --------------------------------------------
-await send('Page.navigate', { url: `${host}/` });
-await sleep(700);
+await go(`${host}/`, `document.querySelectorAll('a.demo').length > 0`, 15000);
 const tiles = JSON.parse(await evaluate(`JSON.stringify([...document.querySelectorAll('a.demo')].map(a => a.href))`));
-check(tiles.length === 20, `the home screen lists twenty demos (${tiles.length})`);
+check(tiles.length === 21, `the home screen lists twenty-one demos (${tiles.length})`);
 let reachable = 0;
 let wayBack = 0;
 let boards = 0;
 for (const href of tiles) {
-  await send('Page.navigate', { url: href });
-  await sleep(300);
-  await until(`!!document.querySelector('h1') && !!window.__felt?.board?.renderer?.gl`, 8000);
+  await go(href, `!!document.querySelector('h1') && !!window.__felt?.board?.renderer?.gl`, 8000);
   if (await evaluate(`!!document.querySelector('h1')`)) reachable++;
   if (await evaluate(`(() => { const a = document.querySelector('a.home');
     return !!a && a.href === location.href.replace(/[^/]*$/, ''); })()`)) wayBack++;
@@ -716,12 +723,16 @@ const pcs = JSON.parse(await evaluate(`(async () => {
   { const { pen, r } = shot();
     out.colours = probes.map((s) => {
       const chip = s.top; const want = rgb(P.set.of(chip.value).color); const R = chip.width / 2;
-      const x0 = Math.floor((chip.x - R) * r); const y0 = Math.floor((chip.y - R) * r);
+      // A chip is seen from in front and above (chip-view.ts): its top an
+      // ellipse, raised up the screen by its height and thickness.
+      const e = (b.services.get('chip-view')?.elevation ?? 50) * Math.PI / 180;
+      const cx = chip.x, cy = chip.y - (chip.z + chip.thickness) * Math.cos(e), sq = Math.sin(e);
+      const x0 = Math.floor((cx - R) * r); const y0 = Math.floor((cy - R) * r);
       const n = Math.ceil(2 * R * r) + 2; let ring = 0, near = 0;
       const px = pen.getImageData(x0, y0, n, n).data;
       for (let y = 0; y < n; y++) for (let x = 0; x < n; x++) {
-        // From the chip's true middle, which is not on a pixel.
-        const d = Math.hypot(x0 + x + 0.5 - chip.x * r, y0 + y + 0.5 - chip.y * r) / (R * r);
+        // From the top's true middle, which is not on a pixel.
+        const d = Math.hypot((x0 + x + 0.5 - cx * r) / (R * r), (y0 + y + 0.5 - cy * r) / (R * r * sq));
         if (d < 0.57 || d > 0.62) continue;
         ring++; const i = (y * n + x) * 4;
         // Nearest, of all the set's colours, to its own.
@@ -741,7 +752,18 @@ const pcs = JSON.parse(await evaluate(`(async () => {
   const westBefore = f.banks.get('west').values.slice();
   await f.bet();
   await wait(200);
-  const inPlace = (s) => s.chips.every((c, i) => { const p = s.place(i); return Math.hypot(c.x - p.x, c.y - p.y) < 0.01 && c.shown.z === 0; });
+  // In its place: where the layout puts it, or - landed under the physics -
+  // where it came to rest, lying on the chip under it; and still.
+  const inPlace = (s) => s.chips.every((c, i) => {
+    if (c.loose) return false;
+    const p = c.lying ?? s.place(i);
+    // On the chip under it in its own column - or, first in a column, on the felt.
+    const first = s.place(i).row === 0;
+    const under = s.chips[i - 1];
+    const resting = !c.lying ? true : first ? c.lying.z < 0.6
+      : Math.abs(c.lying.z - ((under.lying?.z ?? s.place(i - 1).z) + c.thickness)) < 0.6;
+    return Math.hypot(c.x - p.x, c.y - p.y) < 0.01 && Math.abs(c.shown.z - p.z) < 0.01 && resting;
+  });
   out.bet = { banks: banks.map(value), bets: bets.map(value), total: total(), placed: bets.every(inPlace) && banks.every(inPlace),
     westBroke: !westBefore.includes(5) && f.bets.get('west').values.join() === '5,5,5' };
   await f.collect();
@@ -828,8 +850,62 @@ check(pcs.pegs.red.join() === '12,5' && pcs.pegs.blue.join() === '0,9' && pcs.pe
 check(pcs.pegPixel[0] > 120 && pcs.pegPixel[0] > pcs.pegPixel[2] * 1.6, `and the red peg is drawn in hole 12 (rgb ${pcs.pegPixel.join(',')})`);
 if (!pcs.restored) console.log(pcs.diff.join('\n'));
 check(pcs.restored, 'saving and restoring gives back the same plain-data state');
-check(pcs.draw.calls === 1 && pcs.draw.pages <= 2,
-  `chips, tokens, dice and the peg board in one draw call and ${pcs.draw.pages} atlas page(s) (${pcs.draw.instances} instances, ${pcs.draw.painted} piece pictures)`);
+// Solid chips have their own program: the table is drawn in runs, chips and
+// everything else, in order - a handful of calls, never one per piece.
+check(pcs.draw.calls <= 12 && pcs.draw.pages <= 2,
+  `chips, tokens, dice and the peg board in ${pcs.draw.calls} draw calls and ${pcs.draw.pages} atlas page(s) (${pcs.draw.instances} instances, ${pcs.draw.painted} piece pictures)`);
+// --- chips in the round: solid chips, landing and knocked over under physics ---
+console.log('\nchips in the round');
+await open('chips.html', '__felt?.pieces?.stacks?.length >= 7');
+const solid = JSON.parse(await evaluate(`(async () => {
+  const f = __felt; const b = f.board;
+  const wait = (ms) => new Promise(r => setTimeout(r, ms));
+  const until = async (test, ms = 8000) => { const t = performance.now(); while (performance.now() - t < ms) { if (test()) return true; await wait(50); } return false; };
+  const out = {};
+  // A stack's chips are piled in height, and drawn: pixels over its column, above the felt.
+  const greens = f.rack.find((s) => s.id === 'greens');
+  out.heights = greens.chips.slice(0, 20).every((c, i) => Math.abs(c.z - i * c.thickness) < 1e-6);
+  { const c = b.snapshotCanvas(); const pen = c.getContext('2d'); const r = c.width / b.width;
+    const top = greens.chips[19]; const e = (b.services.get('chip-view')?.elevation ?? 50) * Math.PI / 180;
+    const y = top.y - (top.z + top.thickness) * Math.cos(e) - 2;
+    const px = pen.getImageData(Math.round(top.x * r), Math.round(y * r), 1, 1).data;
+    out.topPixel = [px[0], px[1], px[2]]; }
+  // Ten dropped: each lands on the one before, one after another, and lies still.
+  const value = f.bank.value;
+  await f.drop(10);
+  await until(() => !f.motion().busy);
+  out.dropped = { count: f.bet.count, total: f.bank.value + f.bet.value === value,
+    stacked: f.bet.chips.every((c, i) => !c.loose && c.lying && (i === 0 ? c.lying.z < 0.5 : Math.abs(c.lying.z - f.bet.chips[i - 1].lying.z - c.thickness) < 0.6)),
+    upright: f.bet.chips.every((c) => Math.abs(c.lying.tilt) < 0.08 && Math.abs(c.lying.turn) < 0.08),
+    bodies: f.motion().world.bodies.length };
+  // Knocked over: the tallest goes over and its chips lie spread over the felt - still the stack's.
+  const tallest = [...f.rack].sort((a, b) => b.count - a.count)[0];
+  const count = tallest.count;
+  f.knock(1);
+  await wait(100);
+  out.moving = f.motion().busy;
+  await until(() => !f.motion().busy, 15000);
+  const spread = Math.max(...tallest.chips.map((c) => Math.hypot(c.x - tallest.x, c.y - tallest.y)));
+  out.knocked = { count: tallest.count === count, spread, lying: tallest.chips.every((c) => c.lying && !c.loose),
+    low: Math.max(...tallest.chips.map((c) => c.z)) < 20 * tallest.chips[0].thickness * 0.5, bodies: f.motion().world.bodies.length };
+  // Squared up: every chip back in its column.
+  f.squareUp();
+  const squared = () => f.rack.every((s) => s.chips.every((c, i) => !c.lying && Math.hypot(c.x - s.place(i).x, c.y - s.place(i).y) < 0.01 && Math.abs(c.z - s.place(i).z) < 0.01));
+  out.squared = await until(squared, 3000);
+  return JSON.stringify(out);
+})()`));
+check(solid.heights, 'a stack is chips piled in height, a chip\'s thickness each');
+check(Math.abs(solid.topPixel[0] - 19) + Math.abs(solid.topPixel[1] - 70) + Math.abs(solid.topPixel[2] - 58) > 90,
+  `the top of a tall stack is drawn high above the felt: chip there, not felt (rgb ${solid.topPixel})`);
+check(solid.dropped.count === 10 && solid.dropped.total, `ten chips dropped into the bet, nothing lost (${solid.dropped.count})`);
+check(solid.dropped.stacked && solid.dropped.upright, 'each landed on the one before it and lies flat, where it came to rest');
+check(solid.dropped.bodies === 0, 'and the physics let go of them all once still');
+check(solid.moving, 'knocked, the stack moves under the physics');
+check(solid.knocked.count && solid.knocked.lying && solid.knocked.spread > 60 && solid.knocked.low,
+  `and goes over: its chips lie spread across the felt, still its own (${solid.knocked.spread.toFixed(0)} units)`);
+check(solid.knocked.bodies === 0, 'and the physics let go of them once still');
+check(solid.squared, 'squared up, every chip is back in its column');
+
 // --- magnetic stacks: flicked near its suit, it is drawn in -----------------
 console.log('\nmagnetic stacks');
 await open('magnets.html', '__felt?.deck?.().length === 52');
@@ -858,22 +934,32 @@ const mag = JSON.parse(await evaluate(`(async () => {
   let card = f.deck().at(-1); let own = stackOf(card);
   await carry({ x: own.x + 40, y: own.y + 45 });
   const setDown = { count: count(), dx: card.x - own.x, dy: card.y - own.y, angle: card.angle, z: card.shown.z, faceUp: card.card.faceUp };
-  // Set down on another suit's stack: not pulled.
+  // Set down on another suit's stack: refused - not taken, and back to the deck it came from.
   card = f.deck().at(-1);
   const other = f.stacks().find(s => s.suit !== card.card.suit);
+  let refused = 0;
+  f.table.on('refuse', () => { refused++; });
+  const otherCount = () => f.stacks().find(s => s.suit === other.suit).count;
+  const had = otherCount();
   await carry({ x: other.x + 30, y: other.y + 40 });
-  const wrong = { count: count(), loose: f.loose().includes(card), off: Math.hypot(card.x - other.x, card.y - other.y) };
+  const wrong = { count: count(), refused, home: f.deck().at(-1) === card, taken: otherCount() - had };
+  // Set down on bare felt, over no stack: left loose, where it was let go.
+  card = f.deck().at(-1);
+  const bareAt = { x: 240, y: 420 };
+  await carry(bareAt);
+  const bare = { loose: f.loose().includes(card), off: Math.hypot(card.x - bareAt.x, card.y - bareAt.y) };
   // Flicked at its stack from a card's length below it, off to one side.
   card = f.deck().at(-1); own = stackOf(card);
   const before = count();
   await carry({ x: own.x + 25, y: own.y + 220 }, { x: -2, y: -12 });
   const flicked = { gained: count() - before, d: Math.hypot(card.x - own.x, card.y - own.y), angle: card.angle };
-  return JSON.stringify({ setDown, wrong, flicked });
+  return JSON.stringify({ setDown, wrong, bare, flicked });
 })()`));
 check(mag.setDown.count === 1 && Math.hypot(mag.setDown.dx, mag.setDown.dy) < 1 && Math.abs(mag.setDown.angle % 360) < 0.01 && mag.setDown.faceUp,
   `a card set down near its suit's stack is drawn onto it and squared up (${Math.hypot(mag.setDown.dx, mag.setDown.dy).toFixed(2)} units off)`);
-check(mag.wrong.count === 1 && mag.wrong.loose && mag.wrong.off > 30,
-  `another suit's stack does not pull it (${mag.wrong.off.toFixed(0)} units away, loose)`);
+check(mag.wrong.count === 1 && mag.wrong.taken === 0 && mag.wrong.refused === 1 && mag.wrong.home,
+  `set down on another suit's stack, it is refused: not taken, and back on the deck (${JSON.stringify(mag.wrong)})`);
+check(mag.bare.loose && mag.bare.off < 2, `set down on bare felt, it stays loose where it was let go (${mag.bare.off.toFixed(1)} units off)`);
 check(mag.flicked.gained === 1 && mag.flicked.d < 3,
   `a card flicked at its stack curves in and lands on it (${mag.flicked.d.toFixed(1)} units off)`);
 // --- the code panel: each demo shows the code it runs -----------------------
@@ -1045,8 +1131,7 @@ check(undoRun.redos === 2 && undoRun.redone.same && undoRun.redone.astray === 0 
   `redo plays both again, to the same arrangement and score (${undoRun.redone.astray} astray)`);
 check(undoRun.midFlight && undoRun.backMidFlight, 'a move undone while its card is still in the air lands back where it was');
 // Reloaded, the game comes back where it was, with no deal and its history.
-await send('Page.reload');
-await until('__felt?.columns?.length === 7');
+await go(undefined, '__felt?.columns?.length === 7');
 const resumedAt = JSON.parse(await evaluate(`JSON.stringify({ ok: __felt.resumed.ok, busy: __felt.table.busy, state: ${SOL_STATE} })`));
 await evaluate(SOL_QUIET);
 const resumed = JSON.parse(await evaluate(`JSON.stringify({ state: ${SOL_STATE}, astray: ${SOL_ASTRAY}, index: __felt.history.index,
@@ -1056,8 +1141,7 @@ check(resumedAt.ok && !resumedAt.busy && resumedAt.state === undoRun.played,
 check(resumed.state === undoRun.played && resumed.astray === 0 && resumed.index === 2 && resumed.undo,
   `and every card is in its place, with the moves still there to undo (${resumed.astray} astray)`);
 // A save that will not read: a new game, not an error.
-await send('Page.navigate', { url: `${host}/stacks.html` });
-await until('!!window.__felt?.board');
+await go(`${host}/stacks.html`, '!!window.__felt?.board');
 await evaluate(`localStorage.setItem('felt:save:felt-solitaire', '{"format":1,"game":"felt-solit'); true`);
 await open('solitaire.html', '__felt?.columns?.length === 7');
 await evaluate(SOL_QUIET);
@@ -1264,8 +1348,7 @@ check(ro.log.includes('Smoke says hello'), 'and the page logs what was said, for
 
 // --- the demo as one page: scenes, not navigations --------------------------
 console.log('\nthe demo app');
-await send('Page.navigate', { url: `${host}/` });
-await until('!!window.__feltApp?.director?.scene');
+await go(`${host}/`, '!!window.__feltApp?.director?.scene');
 const spa = JSON.parse(await evaluate(`(async () => {
   const app = window.__feltApp; const wait = (ms) => new Promise(r => setTimeout(r, ms));
   const names = [...document.querySelectorAll('a.demo')].map(a => a.getAttribute('href').replace('./', ''));
@@ -1314,8 +1397,7 @@ check(spa.afterBack === 'index' && spa.afterForward === 'stacks', `back and forw
 // A URL is a scene: a clean path pasted in, an old #/ link, a query, and somewhere that is not a demo.
 const deep = [];
 for (const [url, want] of [['/stacks', ['stacks', '/stacks']], ['/#/hands', ['hands', '/hands']], ['/throws?seed=1', ['throws', '/throws']], ['/nowhere', ['index', '/']]]) {
-  await send('Page.navigate', { url: `${host}${url}` });
-  await until(`window.__feltApp?.director?.scene === ${JSON.stringify(want[0])}`, 8000);
+  await go(`${host}${url}`, `window.__feltApp?.director?.scene === ${JSON.stringify(want[0])}`, 8000);
   const got = JSON.parse(await evaluate(`JSON.stringify([window.__feltApp?.director?.scene, location.pathname, location.hash])`));
   deep.push(got[0] === want[0] && got[1] === want[1] && got[2] === '' ? null : `${url} -> ${got.join(' ')}`);
 }

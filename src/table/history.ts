@@ -20,7 +20,9 @@ import type { MoveCause, Table, TableMove } from './table.js';
 // So a run dragged onto a column, the card its move turns up, and the score
 // the game bumps in its `move` handler are all one undo. A sequence that
 // awaits between its moves - a deal, an animated turn, an auto-play chain -
-// is made one step by `history.group(...)` (or `begin`/`end`).
+// is made one step by `history.group(...)` (or `begin`/`end`) - and with
+// `join`, the moves that started it too: a drop and everything its handler
+// goes on to do, awaits and all, is one undo.
 //
 // The state recorded is the table's logical one, so a step can be recorded
 // - and undone - while its cards are still in the air: undo sends them back
@@ -155,11 +157,17 @@ export class History<G = undefined> {
   /**
    * Opens a group: everything moved until the matching `end` is one step.
    * Groups nest; the outermost one's label is kept.
+   *
+   * Moves already waiting to be recorded belong to the action before - unless
+   * `join`: then they are this group's beginning. That is how a player's
+   * action is one step: a drop is a move the table makes (and announces)
+   * before the game's handler runs, and the handler's own work - a card
+   * turned up after an await, the turn passed, the score - opens a joining
+   * group, so the drop and all it led to are undone together.
    */
-  begin(label?: string): void {
+  begin(label?: string, options: { join?: boolean } = {}): void {
     if (this.depth === 0) {
-      // Whatever was already waiting belongs to the action before.
-      this.flush();
+      if (!options.join) this.flush();
       this.groupLabel = label;
     }
     this.depth++;
@@ -175,9 +183,12 @@ export class History<G = undefined> {
     return this.record(label, true);
   }
 
-  /** Runs a sequence - a deal, an animated turn - as one step. */
-  async group<T>(sequence: () => T | Promise<T>, label?: string): Promise<T> {
-    this.begin(label);
+  /**
+   * Runs a sequence - a deal, an animated turn, a player's action and all it
+   * leads to - as one step. `join`: moves waiting already are part of it.
+   */
+  async group<T>(sequence: () => T | Promise<T>, label?: string, options: { join?: boolean } = {}): Promise<T> {
+    this.begin(label, options);
     try {
       return await sequence();
     } finally {

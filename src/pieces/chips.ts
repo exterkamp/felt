@@ -21,6 +21,10 @@ export interface Denomination {
   ink?: string;
   /** What is printed, if not the value (`1K` for 1000 and so on). */
   label?: string;
+  /** Spots round the edge, carried down its side. Default 6. */
+  stripes?: number;
+  /** The middle the value is printed on. Default cream. */
+  inlay?: string;
 }
 
 /**
@@ -236,6 +240,8 @@ export function colorUp(chips: readonly number[], values: readonly number[]): nu
 export interface ChipPlace {
   x: number;
   y: number;
+  /** How high its bottom is off the table: the chips under it. */
+  z: number;
   /** Degrees: chips in a real stack do not line their spots up. */
   angle: number;
   /** Which column of a stack taller than `perColumn`, and how high in it. */
@@ -246,11 +252,8 @@ export interface ChipPlace {
 export interface ChipLayout {
   /** Of a chip, in board units. Default 40. */
   diameter?: number;
-  /**
-   * How far up the board each chip sits from the one under it: the chip's
-   * thickness, seen from a little in front. Default 0.075 of the diameter.
-   */
-  step?: number;
+  /** Of a chip: how much higher each sits than the one under it. Default 0.085 of the diameter. */
+  thickness?: number;
   /** Chips to a column before the next one starts beside it. Default 20. */
   perColumn?: number;
   /** 0 squared up, 1 a stack pushed about on the felt. Default 0.6. */
@@ -260,7 +263,7 @@ export interface ChipLayout {
 }
 
 /**
- * Where every chip of a stack of `count` is drawn, from the bottom: each a
+ * Where every chip of a stack of `count` sits, from the bottom: each a
  * chip's thickness above the last, nudged a little off true and turned at
  * random (from the seed, so a stack looks the same every time it is drawn
  * and on every screen), and a new column beside it every `perColumn`.
@@ -270,7 +273,7 @@ export interface ChipLayout {
  */
 export function chipStackLayout(count: number, layout: ChipLayout = {}): ChipPlace[] {
   const d = layout.diameter ?? 40;
-  const step = layout.step ?? d * 0.075;
+  const thickness = layout.thickness ?? d * 0.085;
   const per = Math.max(1, layout.perColumn ?? 20);
   const messy = layout.messy ?? 0.6;
   const seed = layout.seed ?? 0;
@@ -284,11 +287,35 @@ export function chipStackLayout(count: number, layout: ChipLayout = {}): ChipPla
     // `+ 0`: a squared-up stack is at 0, not -0.
     out.push({
       x: column * d * 1.12 + (r() - 0.5) * d * 0.08 * messy * lean + 0,
-      y: -row * step + (r() - 0.5) * d * 0.03 * messy + 0,
+      y: (r() - 0.5) * d * 0.05 * messy * lean + 0,
+      z: row * thickness,
       angle: (r() - 0.5) * 70 * Math.max(messy, 0.15),
       column, row,
     });
   }
+  return out;
+}
+
+/**
+ * Where every chip of a sorted stack sits (`ChipStackOptions.sorted`), its
+ * chips' values given bottom first and highest first: a column for each
+ * value - more than one for more than `perColumn` of it - left to right.
+ */
+export function sortedChipLayout(values: readonly number[], layout: ChipLayout = {}): ChipPlace[] {
+  const d = layout.diameter ?? 40;
+  const per = Math.max(1, layout.perColumn ?? 20);
+  // Each column laid out as a stack of its own, its own mess, then moved over to its place.
+  const columns: ChipPlace[][] = [];
+  const out: ChipPlace[] = [];
+  let column = -1;
+  let row = per;
+  values.forEach((value, i) => {
+    if (i === 0 || value !== values[i - 1] || row >= per) { column++; row = 0; }
+    columns[column] ??= chipStackLayout(per, { ...layout, perColumn: per, seed: (layout.seed ?? 0) + column * 977 });
+    const p = columns[column][row];
+    out.push({ ...p, x: p.x + column * d * 1.12 + 0, column, row });
+    row++;
+  });
   return out;
 }
 

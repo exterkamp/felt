@@ -100,6 +100,7 @@ export default defineConfig({
         faces: resolve(__dirname, 'demo/faces.html'),
         readouts: resolve(__dirname, 'demo/readouts.html'),
         pieces: resolve(__dirname, 'demo/pieces.html'),
+        chips: resolve(__dirname, 'demo/chips.html'),
       },
     },
   },

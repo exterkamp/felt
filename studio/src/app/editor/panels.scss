@@ -1,0 +1,62 @@
+// What every drawer panel is made of: collapsible categories of property
+// rows, tree rows, and a small header with a search box - Unreal's Details
+// and Outliner, roughly.
+
+:host { display: block; }
+
+// A category: a dark bar with a caret, its rows under it.
+details.cat {
+  border-block-end: 1px solid var(--ue-line);
+  > summary {
+    display: flex; align-items: center; gap: 4px;
+    height: 24px; padding: 0 6px; cursor: default; user-select: none;
+    background: var(--ue-panel-2); color: #e0e0e0; font-weight: 600; font-size: 11.5px;
+    list-style: none;
+    &::-webkit-details-marker { display: none; }
+    &::before { content: '▸'; display: inline-block; color: var(--ue-text-2); font-size: 10px; width: 10px; text-align: center; transition: transform 80ms; }
+    &:hover { background: #313131; }
+    .count { margin-inline-start: auto; color: var(--ue-text-3); font-weight: 400; }
+  }
+  &[open] > summary::before { transform: rotate(90deg); }
+}
+@media (prefers-reduced-motion: reduce) { details.cat > summary::before { transition: none; } }
+
+// Property rows: a label column and a value column, like the Details panel.
+.props {
+  display: grid;
+  grid-template-columns: minmax(84px, 38%) minmax(0, 1fr);
+  > label, > .lbl {
+    display: flex; align-items: center; min-height: 26px; padding: 0 6px 0 16px;
+    color: var(--ue-text-2); border-block-end: 1px solid #1e1e1e; overflow: hidden; white-space: nowrap; text-overflow: ellipsis;
+  }
+  > .val {
+    display: flex; align-items: center; gap: 4px; min-height: 26px; padding: 2px 6px 2px 2px;
+    border-block-end: 1px solid #1e1e1e; min-width: 0;
+  }
+  > .wide { grid-column: 1 / -1; padding: 4px 6px 6px 16px; border-block-end: 1px solid #1e1e1e; }
+}
+
+// x / y pairs, each number with a coloured axis tab, as Unreal's vectors are.
+.vec { display: grid; grid-template-columns: 1fr 1fr; gap: 3px; width: 100%; }
+.axis { display: flex; align-items: stretch; min-width: 0; }
+.axis::before {
+  content: attr(data-axis); flex: none; width: 14px; display: grid; place-items: center;
+  font-size: 10px; font-weight: 700; color: #fff; border-radius: 2px 0 0 2px;
+}
+.axis[data-axis='X']::before { background: #b53a32; }
+.axis[data-axis='Y']::before { background: #4a8a2a; }
+.axis[data-axis='W']::before, .axis[data-axis='H']::before { background: #4a4a4a; }
+.axis .ue-input { border-radius: 0 2px 2px 0; border-inline-start: 0; }
+
+.hint { color: var(--ue-text-3); font-size: 11px; padding: 0 6px; }
+.error { color: var(--ue-danger); font: 11px/1.4 var(--ue-mono); margin: 3px 0 0; white-space: pre-wrap; }
+.empty { color: var(--ue-text-3); padding: 10px; font-size: 11.5px; }
+code { font: 11.5px var(--ue-mono); color: #e0e0e0; }
+
+// A rule: its signature, and its code box.
+.rule { display: grid; grid-template-columns: minmax(0, 1fr); gap: 3px; min-width: 0; }
+.rule .sig { font: 11px var(--ue-mono); color: var(--ue-text-2); }
+.rule .sig b { color: #9cdcfe; font-weight: 600; }
+.rule textarea { min-height: 72px; }
+
+.row-actions { display: flex; gap: 4px; padding: 6px; flex-wrap: wrap; }

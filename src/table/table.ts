@@ -5,7 +5,7 @@ import {
   type FanDirection, type Place, type Point, type Rect, type Stack, type StackOrder, cardRect, defineStack,
   overlap, stackDepths, stackPositions, topCardIndex,
 } from '../core/stack.js';
-import { type FlickOptions, flickCard } from '../play/flick.js';
+import { type FlickOptions, type FlickPath, flickCard } from '../play/flick.js';
 import { type ThrowOptions, throwCard } from '../play/flight.js';
 import { flipCard } from '../play/flip.js';
 import { layPlaces } from '../play/order.js';
@@ -13,6 +13,7 @@ import type { Dispose } from '../runtime/disposables.js';
 import { animatorOf } from '../scene/animator.js';
 import type { Board, BoardPointer } from '../scene/board.js';
 import type { Node } from '../scene/node.js';
+import { type HighlightStyle, highlights } from './highlight.js';
 
 // The table: piles that own their cards.
 //
@@ -62,6 +63,12 @@ export interface ZoneRules {
   canTake?: CanTake;
   /** Whether cards may be dropped (or flicked) here. Default: anything. */
   accepts?: Accepts;
+  /**
+   * How big its cards are drawn, of the table's card size: a player's own
+   * hand drawn larger, nearer them. Cards flying in grow or shrink to it on
+   * the way. Its steps and fans are as given, not scaled. Default 1.
+   */
+  scale?: number;
 }
 
 export interface PileOptions extends ZoneRules {
@@ -73,6 +80,16 @@ export interface PileOptions extends ZoneRules {
   maxSpread?: number;
   messy?: number;
   order?: StackOrder;
+  /**
+   * Fans only the last this many cards; the rest are squared under the first of them. Zero (the default)
+   * fans them all. A draw-three waste: `{ fan: 'right', step: 16, fanLast: 3 }` shows the three last turned.
+   */
+  fanLast?: number;
+  /**
+   * A gap only before every this-many cards: groups of them squared, the groups fanned - Go Fish's books of
+   * four, or tricks taken. 0 or 1 (the default): a gap before every card.
+   */
+  fanEvery?: number;
 }
 
 export interface HandOptions extends ZoneRules {
@@ -125,8 +142,14 @@ export interface TableOptions {
   /** How the table's own cards look. */
   style?: CardStyle;
   /**
+   * How one card looks, over `style`: for a table with more than one deck -
+   * a red pack and a blue, an event deck with a back of its own.
+   */
+  styleOf?: (card: Card) => CardStyle | undefined;
+  /**
    * Every card the table may be asked to show by id, for `sync` and `deal`
-   * by id. Default the standard deck.
+   * by id. Default the standard deck. A card made later from its data
+   * (`make(card)`, `put`) joins them, so a restore can make it again.
    */
   cards?: readonly Card[];
   /** Defaults for every move's throw. */
@@ -173,10 +196,44 @@ export interface DragOptions {
   decide?: (move: { cards: readonly CardSprite[]; from: Zone | undefined; to: Zone }) => boolean | 'hold' | void;
   /** How long the settle into place takes, in ms. Default 170. */
   settle?: number;
+  /**
+   * While cards are held, every zone that would take them lit in this
+   * highlight style ('target' is the built-in one) - so a player sees where
+   * they may go before letting go. Default off.
+   */
+  targets?: HighlightStyle | false;
 }
 
-/** How a table flicks a card let go: a flick's options, and two of its own. */
-export type FlickRelease = FlickOptions & { loose?: boolean; reach?: number };
+/** The highlight group a drag's lit targets are in. */
+const DRAG_TARGETS = 'table-drag-targets';
+
+/**
+ * How a table flicks a card let go: a flick's options, and its own - `loose`, `reach`, and the aim:
+ * a card flicked fast enough (`aimSpeed`, board units a second; default 200) towards a zone that would
+ * take it - within `aim` degrees either side of the way it was flicked (default 35; 0, never) - flies
+ * there, however far: flick up at the one place a card may go and it goes. Flicked towards nothing that
+ * takes it, it slides and is drawn in, or not, as before.
+ */
+export type FlickRelease = FlickOptions & { loose?: boolean; reach?: number; aim?: number; aimSpeed?: number };
+
+/**
+ * Where a flick is aimed: of the places a card could land, the one nearest the way it was flicked, within
+ * `aim` degrees of it - or none, flicked too slowly or towards none of them. Ties go to the nearer.
+ */
+export function aimedAt<T>(from: Point, velocity: Point, places: readonly { target: T; at: Point }[], aim = 35, aimSpeed = 200): T | undefined {
+  if (aim <= 0 || Math.hypot(velocity.x, velocity.y) < aimSpeed) return undefined;
+  const heading = Math.atan2(velocity.y, velocity.x);
+  let best: { target: T; off: number; far: number } | undefined;
+  for (const { target, at } of places) {
+    const far = Math.hypot(at.x - from.x, at.y - from.y);
+    if (far < 1) continue;
+    let off = Math.abs(Math.atan2(at.y - from.y, at.x - from.x) - heading);
+    if (off > Math.PI) off = 2 * Math.PI - off;
+    if (off * 180 / Math.PI > aim) continue;
+    if (!best || off < best.off - 1e-6 || (Math.abs(off - best.off) <= 1e-6 && far < best.far)) best = { target, off, far };
+  }
+  return best?.target;
+}
 
 type Events = {
   move: TableMove;
@@ -215,6 +272,8 @@ export abstract class Zone {
   /** The top card's data, for rules. */
   get topCard(): Card | undefined { return this.top?.card; }
   get faceUp(): boolean | undefined { return this.rules.faceUp; }
+  /** How big its cards are drawn (`ZoneRules.scale`). */
+  get scale(): number { return this.rules.scale && this.rules.scale > 0 ? this.rules.scale : 1; }
 
   /** Where the next card to land would sit. */
   next(): Place {
@@ -224,7 +283,8 @@ export abstract class Zone {
 
   /** The area a card dropped on this zone lands on: its cards, and the next place. */
   bounds(): Rect {
-    const size = this.table.cardSize();
+    const base = this.table.cardSize();
+    const size = { width: base.width * this.scale, height: base.height * this.scale };
     const rects = this.places(this.list.length + 1).map((p) => cardRect(p, size));
     const left = Math.min(...rects.map((r) => r.x));
     const top = Math.min(...rects.map((r) => r.y));
@@ -274,20 +334,36 @@ export abstract class Zone {
     const kept = except.map((c) => this.table.depthFor(c));
     layPlaces(this.table.board, this.list, this.places(this.list.length), stackDepths(this, this.list.length),
       { base: this.base, duration, except });
+    for (const card of this.list) if (!except.includes(card)) { card.scaleX = this.scale; card.scaleY = this.scale; }
     except.forEach((c, i) => { c.depth = kept[i]; });
   }
 }
 
 export class Pile extends Zone {
   stack: Stack;
+  /** Fans only the last this many; 0 fans all. */
+  fanLast: number;
+  /** A gap only before every this-many cards; 0 or 1, every card. */
+  fanEvery: number;
   constructor(table: Table, options: PileOptions, base: number) {
     super(table, options.id, 'pile', options, base);
     this.stack = defineStack(options);
+    this.fanLast = Math.max(0, options.fanLast ?? 0);
+    this.fanEvery = Math.max(0, Math.round(options.fanEvery ?? 0));
   }
   get order(): StackOrder { return this.stack.order; }
-  places(count: number): Place[] { return stackPositions(this.stack, count); }
+  places(count: number): Place[] {
+    const last = this.fanLast;
+    const every = this.fanEvery > 1 ? this.fanEvery : 1;
+    if ((!last || count <= last) && every === 1) return stackPositions(this.stack, count);
+    // A gap only before each of the last few (the cards under them squared), and only between groups.
+    return stackPositions(this.stack, count, (index) =>
+      (last && count > last && index <= count - last) || index % every !== 0 ? 0 : this.stack.step);
+  }
   /** Reshapes it - another fan, step, place - and lays it out again. */
   reshape(options: Partial<Omit<PileOptions, 'id'>>, duration?: number): void {
+    if (options.fanLast !== undefined) this.fanLast = Math.max(0, options.fanLast);
+    if (options.fanEvery !== undefined) this.fanEvery = Math.max(0, Math.round(options.fanEvery));
     this.stack = defineStack({ ...this.stack, ...options, id: this.id });
     this.rules = { ...this.rules, ...options };
     this.layout(duration);
@@ -383,18 +459,36 @@ export class Table {
     return this.sprites.get(id);
   }
 
+  /** Whether the table can make a card by this id: one it was given, or has made since. */
+  knows(id: string): boolean {
+    return this.lookup.has(id);
+  }
+
+  /** Every card id the table can make. */
+  knownIds(): IterableIterator<string> {
+    return this.lookup.keys();
+  }
+
   /** Every card the table has made. */
   get cards(): CardSprite[] {
     return [...this.sprites.values()];
   }
 
-  /** Makes a card on the table (in no zone yet), in the table's style. */
+  /**
+   * Makes a card on the table (in no zone yet), in the table's style. A card
+   * given by its data that the table has not seen before - one a game spawns
+   * mid-play - is remembered, so undo and redo can make it again after it
+   * has been removed.
+   */
   make(card: Card | string, at?: Point): CardSprite {
     const data = typeof card === 'string' ? this.lookup.get(card) : card;
     if (!data) throw new Error(`no card ${String(card)} on this table`);
     const existing = this.sprites.get(data.id);
     if (existing) return existing;
-    const sprite = new CardSprite(this.board, { ...data }, this.options.style);
+    if (!this.lookup.has(data.id)) this.lookup.set(data.id, { ...data });
+    const own = this.options.styleOf?.(data);
+    const style = own ? { ...this.options.style, ...own } : this.options.style;
+    const sprite = new CardSprite(this.board, { ...data }, style);
     if (at) sprite.setPosition(at.x, at.y);
     // Interactive, so taps find it; draggable while the table is.
     sprite.setInteractive(this.dragOff !== undefined);
@@ -560,9 +654,12 @@ export class Table {
         animatorOf(this.board).stop(card, 'move');
         card.setPosition(place.x, place.y);
         card.angle = place.angle;
+        card.scaleX = to.scale;
+        card.scaleY = to.scale;
       } else {
+        // Growing or shrinking on the way, to the size the zone draws its cards.
         await throwCard(this.board, card, { x: place.x, y: place.y, angle: place.angle },
-          { ...throws, delay: (throws.delay ?? 0) + (options.together ? 0 : i * 30) });
+          { ...throws, settleScale: to.scale, delay: (throws.delay ?? 0) + (options.together ? 0 : i * 30) });
       }
       // Taken over by a later move: that one finishes the job.
       if (this.moving.get(card) !== token) return;
@@ -673,6 +770,12 @@ export class Table {
         offsets: cards.map((c) => ({ x: c.x - card.x, y: c.y - card.y })),
       };
       cards.forEach((c, i) => { this.held.add(c); c.depth = HELD_DEPTH + i; c.angle = 0; });
+      if (options.targets) {
+        const data = cards.map((c) => c.card);
+        for (const zone of this.zones) {
+          if (zone !== from && zone.accepts(data, from)) highlights(board).zone(zone, options.targets, { group: DRAG_TARGETS });
+        }
+      }
       this.emit('take', { cards, from });
     };
 
@@ -703,6 +806,7 @@ export class Table {
       drag = undefined;
       if (!d) return;
       if (outline) outline.visible = false;
+      if (options.targets) highlights(board).clear(DRAG_TARGETS);
       for (const c of d.cards) this.held.delete(c);
       const to = targetFor(d);
       const velocity = pointer.velocity ?? { x: 0, y: 0 };
@@ -712,7 +816,34 @@ export class Table {
           spins: 0, arc: 6, pop: false, by: 'drag', together: true });
       };
       if (flick && d.cards.length === 1 && !to) {
-        this.flickOut(d.cards[0], d.from, velocity, d.grip, flick, back);
+        const card = d.cards[0];
+        // Flicked at somewhere that takes it - fast, whatever it is passing over as it goes: it flies there.
+        const aimed = aimedAt({ x: card.x, y: card.y }, velocity,
+          // Aimed at each zone's middle - a hand's spread, not the end of it where the next card would go.
+          this.zones.filter((z) => z !== d.from && z.accepts([card.card], d.from)).map((z) => {
+            const r = z.bounds();
+            return { target: z, at: { x: r.x + r.width / 2, y: r.y + r.height / 2 } };
+          }), flick.aim, flick.aimSpeed);
+        if (aimed) {
+          const at = aimed.next();
+          const far = Math.hypot(at.x - card.x, at.y - card.y);
+          void this.move([card], aimed, { duration: Math.max(180, Math.min(420, far * 0.7)), spins: 0, arc: 12, pop: false, by: 'flick' });
+          return;
+        }
+        // Not a throw at anywhere, and let go over a zone that will not take it: a drop refused.
+        const rect = cardRect(card, this.cardSize());
+        if (d.from && this.zones.some((z) => z !== d.from && overlap(rect, z.bounds()) > 0)) {
+          this.emit('refuse', { cards: d.cards, from: d.from, to: undefined });
+          back();
+          return;
+        }
+        // Let go at rest, off every zone: set down, not flicked - back where it came from, or loose where it is.
+        if (Math.hypot(velocity.x, velocity.y) < 60) {
+          if (flick.loose !== false || !d.from) this.release(card, 'flick');
+          else back();
+          return;
+        }
+        this.flickOut(card, d.from, velocity, d.grip, flick, back);
         return;
       }
       if (!to) {
@@ -736,6 +867,7 @@ export class Table {
       board.off('drag', move as never);
       board.off('dragend', end as never);
       outline?.destroy();
+      if (options.targets) highlights(board).clear(DRAG_TARGETS);
       for (const card of this.sprites.values()) card.draggable = false;
       if (this.dragOff === off) this.dragOff = undefined;
     };
@@ -751,21 +883,26 @@ export class Table {
     const token = ++this.tokens;
     this.moving.set(card, token);
     card.depth = FLYING_DEPTH + ++this.flights;
+    // Where it came to rest, if it did. What happens next waits until the flick has wholly finished: a move
+    // started from inside its last frame is a move on a channel still busy with the flick, and never plays -
+    // the card would be left flying, never to be picked up again.
+    let rest: FlickPath | undefined;
     void flickCard(this.board, card, velocity, {
       half: { x: width / 2, y: height / 2 },
       bounds: { left: 0, top: 0, right: this.board.width, bottom: this.board.height },
       ...flick,
       grip,
       magnets: targets.map((z) => ({ ...z.next(), reach: flick.reach ?? 90 })),
-      onRest: (path) => {
-        if (this.moving.get(card) !== token) return;
-        this.moving.delete(card);
-        const to = path.caught === undefined ? undefined : targets[path.caught];
-        if (to) void this.move(card, to, { instant: true, by: 'flick' });
-        else if (flick.loose !== false) this.release(card, 'flick');
-        else back();
-        flick.onRest?.(path);
-      },
+      onRest: (path) => { rest = path; },
+    }).then(() => {
+      if (this.moving.get(card) !== token) return;
+      this.moving.delete(card);
+      const to = rest?.caught === undefined ? undefined : targets[rest.caught];
+      if (to) void this.move(card, to, { instant: true, by: 'flick' });
+      // Cut short, or come to rest in none of them: lying where it is, or back where it came from - to try again.
+      else if (flick.loose !== false) this.release(card, 'flick');
+      else back();
+      if (rest) flick.onRest?.(rest);
     });
   }
 

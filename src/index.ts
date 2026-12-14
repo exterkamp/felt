@@ -46,14 +46,14 @@ export { Renderer } from './gl/renderer.js';
 export { lensDistance, project, cardRotation, unprojectOntoPlane } from './gl/lens.js';
 
 export { CardSprite } from './art/card-sprite.js';
-export { cardsReady, loadingReport } from './art/loading.js';
+export { cardsReady, cardsRevealed, loadingReport } from './art/loading.js';
 export { PERSISTED_ART_VERSION, PersistedArt } from './art/persisted-art.js';
 export type { LoadingReport, LoadingStage, LoadingStageId } from './art/loading.js';
 export type { ArtKind, ArtStatus } from './art/card-art.js';
-export { BackSheet, CardSheets, FaceSheet, resolveStyle } from './art/card-sheets.js';
-export type { CardStyle, FaceOverlay, OverlayFace, ResolvedStyle } from './art/card-sheets.js';
+export { BackSheet, CardSheets, FaceSheet, faceArtKey, resolveStyle } from './art/card-sheets.js';
+export type { CardStyle, FaceArt, FaceOverlay, OverlayFace, ResolvedStyle } from './art/card-sheets.js';
 export {
-  ArtStore, CardArt, STANDARD_SUIT_ART, loadCardArt, preloadCardArt, suitTexture, ensureArt,
+  ArtStore, CardArt, STANDARD_SUIT_ART, artHash, imageAssetKey, loadCardArt, preloadCardArt, suitArtKey, suitArtSource, suitTexture, ensureArt,
 } from './art/card-art.js';
 export type { CardArtOptions, CourtCaches } from './art/card-art.js';
 export { COURT_RASTERS, courtTextureKey, courtWidthFor, renderCourt, renderCourtCanvas, renderCourts } from './art/court-art.js';
@@ -75,6 +75,8 @@ export {
 } from './play/flight.js';
 export { Animator, animatorOf, zeroOffset } from './scene/animator.js';
 export type { Canned, Offset, Policy } from './scene/animator.js';
+export { CLIP_CHANNEL, CLIP_CHANNELS, CLIP_REST, DEFAULT_KEY_EASE, clipOffset, clipPops, idle, playClip, sampleClip, sampleTrack } from './scene/clip.js';
+export type { Clip, ClipChannel, ClipKey, ClipTrack, IdleOptions, Idler, PlayClipOptions } from './scene/clip.js';
 export type { DealOptions, Movable, ThrowOptions, ThrowTarget, TweenHost } from './play/flight.js';
 export { layHand, layPlaces, orderStack } from './play/order.js';
 export type { LayHandOptions } from './play/order.js';
@@ -82,13 +84,15 @@ export { flipCard } from './play/flip.js';
 export type { FlipOptions } from './play/flip.js';
 export { RIFFLE_DEPTH, RIFFLE_HAND_DEPTH, riffleShuffle } from './play/riffle.js';
 export type { RiffleOptions } from './play/riffle.js';
-export { HandZone, Pile, Table, Zone, createTable } from './table/table.js';
+export { HandZone, Pile, Table, Zone, aimedAt, createTable } from './table/table.js';
 export type {
   Accepts, CanTake, DragOptions, FlickRelease, TableDealOptions, HandOptions, MoveCause, MoveOptions, PileOptions, SyncOptions,
   TableMove, TableOptions, TableTap, ZoneRules,
 } from './table/table.js';
 export { HIGHLIGHT_STYLES, Highlights, highlights } from './table/highlight.js';
 export type { Highlight, HighlightLook, HighlightOptions, HighlightStyle, HighlightTarget } from './table/highlight.js';
+export { RouteMap, routeMap, routes } from './table/routes.js';
+export type { CardRoute, RouteMapOptions } from './table/routes.js';
 export { SelectionSet, decideTap, hintMove, legalMoves, legalTargets } from './table/moves.js';
 export type {
   Carded, HintOptions, LegalMove, LegalMovesOptions, RuleZone, SelectionChange, Tap, TapAction, TapRules,
@@ -99,6 +103,8 @@ export {
   captureTable, cloneState, diffStates, isTableState, restoreTable, sameState, stateFits, tableFits,
 } from './table/state.js';
 export type { LooseCard, RestoreOptions, StateDiff, TableState } from './table/state.js';
+export { Turns } from './table/turns.js';
+export type { PassTo, TurnChange, TurnEvents, TurnsOptions, TurnsSave } from './table/turns.js';
 export { History, createHistory, isSavedHistory } from './table/history.js';
 export type {
   GameState, HistoryChange, HistoryOptions, HistoryStep, MoveRecord, SavedHistory,
@@ -114,6 +120,10 @@ export type { Glyph, GlyphCacheOptions, GlyphHost, GlyphPlace, GlyphStyle, LineL
 export { formatClock, formatNumber, parseColor } from './ui/format.js';
 export type { ClockFormat, NumberFormat } from './ui/format.js';
 export { Toaster, toastsOf } from './ui/toast.js';
+export {
+  PARTICLE_SHAPES, Particles, burstLength, particleAt, particlesOf, seedParticles, stillEffect,
+} from './scene/particles.js';
+export type { BurstOptions, ParticleEffect, ParticleSeed, ParticleShape, ParticleState, Range } from './scene/particles.js';
 export type { FloatOptions, ToastHandle, ToastOptions, ToasterOptions } from './ui/toast.js';
 export { ToastQueue, durationFor } from './ui/toast-queue.js';
 export type { ToastPhase, ToastPlace, ToastPolicy, ToastSpec, ToastState } from './ui/toast-queue.js';
@@ -121,3 +131,5 @@ export { AnnounceQueue, Announcer, announce, announcerOf } from './ui/announce.j
 export type { AnnounceOptions, AnnouncePolicy, Announcement, Politeness } from './ui/announce.js';
 export { prefersReducedMotion } from './ui/motion.js';
 export * from './pieces/index.js';
+export { Spotlight, darkPath, holeAround, holeBox, placeCaption, spotlightOf, targetRect } from './ui/spotlight.js';
+export type { SpotHandlers, SpotHole, SpotShape, SpotStep, SpotTarget } from './ui/spotlight.js';

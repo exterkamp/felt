@@ -143,8 +143,11 @@ export class CardSprite<S extends string = Suit> extends Node {
 
   /**
    * Draw the side asked for without touching the card's own `faceUp` - a
-   * card mid-flip, which still belongs to its pile the way it did. Pass
-   * `undefined` to go back to following the card.
+   * card mid-flip, which still belongs to its pile the way it did; a card in
+   * a hand hidden from whoever is looking. Held through any roll: a card
+   * shown as its back is its back on both sides, so turning it over on its
+   * way into a hidden hand never shows its face. Pass `undefined` to go back
+   * to following the card.
    */
   setDisplayFace(faceUp: boolean | undefined): this {
     if (this.displayFace === faceUp) return this;
@@ -163,6 +166,8 @@ export class CardSprite<S extends string = Suit> extends Node {
    * face-down card half way through being flipped over is showing its face.
    */
   get facingSide(): 'face' | 'back' {
+    // A side held is that side whichever way the card is rolled.
+    if (this.displayFace !== undefined) return this.displayFace ? 'face' : 'back';
     const turns = Math.round(this.shown.turn / Math.PI);
     const flipped = Math.abs(turns) % 2 === 1;
     return this.shownFace !== flipped ? 'face' : 'back';
@@ -260,8 +265,11 @@ export class CardSprite<S extends string = Suit> extends Node {
     // had it painted, so this is a lookup.
     const face = this.face(sheets.faces);
     const backRegion = sheets.backs.region;
+    // A side held (setDisplayFace) is drawn on both sides: rolled over - a flip on its way into a hidden hand -
+    // it shows that side still, never the other.
+    const held = this.displayFace;
     const front = up ? face : backRegion;
-    const back = up ? backRegion : face;
+    const back = held === undefined ? (up ? backRegion : face) : front;
     const p = this.writePose(out, o);
     const sx = Math.abs(p.scaleX);
     const sy = Math.abs(p.scaleY);
@@ -278,9 +286,9 @@ export class CardSprite<S extends string = Suit> extends Node {
     const faceEdge = packColor(sheets.faces.edge);
     const backEdge = packColor(sheets.backs.color);
     out[o + 24] = up ? faceEdge : backEdge;
-    out[o + 25] = up ? backEdge : faceEdge;
+    out[o + 25] = held === undefined ? (up ? backEdge : faceEdge) : (up ? faceEdge : backEdge);
     out[o + 26] = (up ? FACE_EDGE : BACK_EDGE) * sx;
-    out[o + 27] = (up ? BACK_EDGE : FACE_EDGE) * sx;
+    out[o + 27] = (held === undefined ? (up ? BACK_EDGE : FACE_EDGE) : (up ? FACE_EDGE : BACK_EDGE)) * sx;
     out[o + 28] = 0xffffff;
     out[o + 29] = p.lens;
     out[o + 30] = 0;

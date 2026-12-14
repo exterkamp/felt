@@ -31,3 +31,17 @@ The projection is written twice — `src/gl/lens.ts` and `PROJECT` in
 
 Verify visual changes in a real browser (smoke + a screenshot); the bugs this
 lineage keeps hitting are "right numbers, wrong screen".
+
+## felt studio (`studio/`)
+
+The in-browser editor for making whole games on felt: Angular 22 + Material +
+NgRx SignalStore, its own npm workspace, compiling the engine from `../src`
+via tsconfig paths. See `studio/README.md`. Run it with
+`devrun up --name felt-studio --port-env PORT -- studio/scripts/serve.sh`
+from this root, and check it with `node studio/scripts/smoke.mjs --host=...`.
+`studio/src/project` and `studio/src/runtime` are framework-free; the Angular
+app is `studio/src/app`. An engine change can break the studio: build it
+(`cd studio && npx ng build`) when touching `src/table` or the exports.
+Exported games carry `studio/public/player/player.js`, built from
+`studio/src/player` by `npm run build:player` (serve.sh keeps it rebuilt);
+`studio/scripts/check-desktop.mjs` runs an exported Electron app under Xvfb.

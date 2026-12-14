@@ -1,0 +1,97 @@
+<div class="stage-wrap" #wrap (pointerdown)="backgroundDown($event)" [class.playing]="!!session()">
+  <div class="stage felt-stage" #stage></div>
+  <div class="handles" aria-hidden="true" [class.off]="!!session() || !!store.page()"
+    [style.left.px]="overlay().left" [style.top.px]="overlay().top"
+    [style.width.px]="overlay().width" [style.height.px]="overlay().height">
+    @for (h of handles(); track h.key) {
+      <div class="handle" [class.selected]="h.selected" [class.copy]="h.copy" [class.label]="h.label" [class.point]="h.point" [style.--seat]="h.color"
+        [style.left.px]="h.x * overlay().scale" [style.top.px]="h.y * overlay().scale"
+        [style.width.px]="h.w * overlay().scale" [style.height.px]="h.h * overlay().scale"
+        [style.transform]="h.angle ? 'rotate(' + h.angle + 'deg)' : null"
+        (pointerdown)="grab($event, h)">
+        @if (h.tag) { <span class="tag">{{ h.tag }}</span> }
+      </div>
+    }
+    @if (routeLines().length) {
+      <svg class="routes" aria-hidden="true">
+        <defs>
+          <marker id="route-head" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto">
+            <path d="M0,0 L10,5 L0,10 z" fill="#7fd8ff" /></marker>
+          <marker id="route-head-unknown" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto">
+            <path d="M0,0 L10,5 L0,10 z" fill="#ffb347" /></marker>
+        </defs>
+        @for (r of routeLines(); track r.key) {
+          <g class="route" [class.unknown]="r.unknown">
+            <title>{{ r.title }}</title>
+            <path [attr.d]="r.path" [attr.marker-end]="r.unknown ? 'url(#route-head-unknown)' : 'url(#route-head)'" />
+            <text [attr.x]="r.lx" [attr.y]="r.ly">{{ r.label }}</text>
+          </g>
+        }
+      </svg>
+    }
+    @if (guides().x) { <div class="guide v" [style.left.px]="overlay().width / 2"></div> }
+    @if (guides().y) { <div class="guide h" [style.top.px]="overlay().height / 2"></div> }
+  </div>
+
+  @if (session(); as s) {
+    <div class="overlay-bar top" role="toolbar" aria-label="Game">
+      <span class="pie">PLAYING</span>
+      @if (s.tutorial(); as tu) {
+        <span class="chip tutorial-chip"><span class="material-symbols-outlined" aria-hidden="true">school</span>{{ tu.title }}{{ tu.step >= 0 ? ' · step ' + (tu.step + 1) + ' of ' + tu.of : '' }}</span>
+        <button class="ue-btn" type="button" (click)="s.startTutorial(tu.id)" matTooltip="Start the tutorial again, from its deal" matTooltipShowDelay="400">
+          <span class="material-symbols-outlined" aria-hidden="true">replay</span>Restart</button>
+      }
+      @if (s.turn(); as t) {
+        <span class="turn" [style.--seat]="t.color">{{ t.thinking ? t.title + ' is thinking…' : t.title === 'You' ? 'Your turn' : t.title + '’s turn' }}</span>
+      }
+      <output class="status" aria-live="polite">{{ s.status() }}</output>
+      <button class="ue-btn" type="button" [disabled]="!s.canUndo()" (click)="s.undo()" matTooltip="Undo (ctrl+z)" matTooltipShowDelay="400">
+        <span class="material-symbols-outlined" aria-hidden="true">undo</span>Undo</button>
+      <button class="ue-btn" type="button" [disabled]="!s.canRedo()" (click)="s.redo()" matTooltip="Redo (ctrl+shift+z)" matTooltipShowDelay="400">
+        <span class="material-symbols-outlined" aria-hidden="true">redo</span>Redo</button>
+      <button class="ue-btn" type="button" [class.on]="showRoutes()" [attr.aria-pressed]="showRoutes()" (click)="showRoutes.set(!showRoutes())"
+        matTooltip="Show where cards can go: an arrow from each zone to every zone the rules let its cards go to, now" matTooltipShowDelay="400">
+        <span class="material-symbols-outlined" aria-hidden="true">route</span>Routes</button>
+      <button class="ue-btn" type="button" (click)="s.newGame()"><span class="material-symbols-outlined" aria-hidden="true">refresh</span>New Game</button>
+    </div>
+  } @else {
+    <div class="overlay-bar top" role="toolbar" aria-label="Viewport">
+      <span class="chip"><span class="material-symbols-outlined" aria-hidden="true">crop_free</span>{{ sceneSize() }}</span>
+      @if (store.declared()?.layouts?.length) {
+        <label class="chip layout-chip" [class.on]="!!store.layout()" matTooltip="The layout being edited: what you move or resize is kept in it (World Settings › Layouts)" matTooltipShowDelay="400">
+          <span class="material-symbols-outlined" aria-hidden="true">{{ store.layout() ? 'stay_current_portrait' : 'desktop_windows' }}</span>
+          <select class="snap" aria-label="Layout being edited" (change)="store.editLayout($any($event.target).value || null)">
+            <option value="" [selected]="!store.layout()">Scene's own</option>
+            @for (l of store.declared()!.layouts; track l.id) { <option [value]="l.id" [selected]="store.layout()?.id === l.id">{{ l.name }}</option> }
+          </select>
+        </label>
+      }
+      @if (store.page(); as p) {
+        <span class="chip page-chip"><span class="material-symbols-outlined" aria-hidden="true">web</span>Page: {{ p.name }}
+          <button class="ue-btn flat icon" type="button" (click)="store.editPage(null)" aria-label="Close the page: back to the scene" matTooltip="Back to the scene" matTooltipShowDelay="400">
+            <span class="material-symbols-outlined" aria-hidden="true">close</span></button>
+        </span>
+      }
+      <span class="spacer"></span>
+      <button class="ue-btn" type="button" [class.on]="reach.show()" [attr.aria-pressed]="reach.show()" (click)="reach.show.set(!reach.show())"
+        matTooltip="Where cards can go, by the rules: an arrow from each zone to every zone its cards could ever reach (dashed: can't say). Select a zone for only its own; Details lists why."
+        matTooltipShowDelay="400"><span class="material-symbols-outlined" aria-hidden="true">route</span>Routes</button>
+      <label class="chip" matTooltip="Snap to a grid when dragging and nudging" matTooltipShowDelay="400">
+        <span class="material-symbols-outlined" aria-hidden="true">grid_4x4</span>
+        <select class="snap" aria-label="Snap" (change)="setSnap($any($event.target).value)">
+          @for (s of snaps; track s) { <option [value]="s" [selected]="s === store.snap()">{{ s || 'Off' }}</option> }
+        </select>
+      </label>
+    </div>
+    @if (selectionInfo(); as info) {
+      <div class="overlay-bar bottom"><span class="chip sel">{{ info }}</span></div>
+    }
+  }
+
+  @if (session()?.won(); as message) {
+    <div class="banner" role="status">
+      <strong>{{ message }}</strong>
+      <button class="ue-btn primary" type="button" (click)="session()!.newGame()">Play Again</button>
+    </div>
+  }
+</div>

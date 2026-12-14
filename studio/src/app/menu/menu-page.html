@@ -1,0 +1,78 @@
+<header class="titlebar">
+  <span class="mark" aria-hidden="true">◆</span>
+  <h1>felt studio <span>Project Browser</span></h1>
+  <span class="spacer"></span>
+  <button class="ue-btn flat" type="button" (click)="openFile()" matTooltip="Open a .felt.json project file" matTooltipShowDelay="400">
+    <span class="material-symbols-outlined" aria-hidden="true">folder_open</span>Open File…</button>
+  <input #file type="file" accept=".json,application/json" hidden (change)="importFile()" />
+</header>
+
+<div class="browser">
+  <nav class="categories" aria-label="Categories">
+    <div class="cat-title">Projects</div>
+    <button type="button" class="cat" [class.sel]="category() === 'recent'" [attr.aria-current]="category() === 'recent'" (click)="category.set('recent')">
+      <span class="material-symbols-outlined" aria-hidden="true">history</span>Recent Projects<span class="n">{{ counts().recent }}</span></button>
+    <div class="cat-title">Templates</div>
+    <button type="button" class="cat" [class.sel]="category() === 'examples'" [attr.aria-current]="category() === 'examples'" (click)="category.set('examples')">
+      <span class="material-symbols-outlined" aria-hidden="true">style</span>Card Games<span class="n">{{ counts().examples }}</span></button>
+  </nav>
+
+  <main class="grid-pane">
+    <div class="pane-bar">
+      <span class="pane-title">{{ category() === 'recent' ? 'Recent Projects' : 'Card Games' }}</span>
+      <input class="ue-input search" type="search" placeholder="Search…" aria-label="Search" [value]="filter()" (input)="filter.set($any($event.target).value)" />
+    </div>
+    @if (store.error(); as error) {
+      <p class="empty">Projects could not be read from this browser: {{ error }}</p>
+    }
+    <div class="grid" role="listbox" tabindex="0" [attr.aria-label]="category() === 'recent' ? 'Recent projects' : 'Card game templates'"
+      [attr.aria-activedescendant]="chosenKey()" (keydown)="gridKey($event)">
+      @for (t of tiles(); track t.key) {
+        <div class="tile" role="option" [id]="t.key" [attr.aria-selected]="t.key === chosenKey()" [class.sel]="t.key === chosenKey()"
+          (click)="chosenKey.set(t.key)" (dblclick)="open(t)">
+          <app-thumb class="thumb" [thumb]="t.thumb" />
+          <div class="tile-name" [title]="t.name">{{ t.name }}</div>
+        </div>
+      } @empty {
+        <p class="empty">
+          @if (category() === 'recent') { No projects yet. Make one below, or start from a template under Card Games. }
+          @else { Nothing matches. }
+        </p>
+      }
+    </div>
+  </main>
+
+  <aside class="details" aria-label="Selected">
+    @if (chosen(); as t) {
+      <app-thumb class="big-thumb" [thumb]="t.thumb" [label]="t.name + ' table layout'" />
+      <h2>{{ t.name }}</h2>
+      <p class="meta">{{ t.meta }}</p>
+      <p class="blurb">{{ t.blurb }}</p>
+      <div class="actions">
+        @if (t.kind === 'project') {
+          <button class="ue-btn primary" type="button" (click)="open(t)"><span class="material-symbols-outlined" aria-hidden="true">edit</span>Open</button>
+          <button class="ue-btn" type="button" (click)="play(t)"><span class="material-symbols-outlined" aria-hidden="true">play_arrow</span>Play</button>
+          <button class="ue-btn" type="button" (click)="store.exportFile(t.id)"><span class="material-symbols-outlined" aria-hidden="true">download</span>Export</button>
+          <button class="ue-btn" type="button" (click)="store.duplicate(t.id)"><span class="material-symbols-outlined" aria-hidden="true">content_copy</span>Duplicate</button>
+          <button class="ue-btn danger" type="button" (click)="remove(t)"><span class="material-symbols-outlined" aria-hidden="true">delete</span>Delete</button>
+        } @else {
+          <button class="ue-btn primary" type="button" (click)="open(t)"><span class="material-symbols-outlined" aria-hidden="true">add</span>Make a Copy</button>
+        }
+      </div>
+    } @else {
+      <p class="empty">Choose a project.</p>
+    }
+  </aside>
+</div>
+
+<footer class="create" aria-label="New project">
+  <span class="create-title">New Project</span>
+  <label for="new-preset">Table</label>
+  <select id="new-preset" class="ue-select preset" (change)="newPreset.set($any($event.target).value)">
+    @for (p of presets; track p.key) { <option [value]="p.key" [selected]="p.key === newPreset()">{{ p.title }}</option> }
+  </select>
+  <label for="new-name">Name</label>
+  <input id="new-name" class="ue-input name" [value]="newName()" (input)="newName.set($any($event.target).value)"
+    (keydown.enter)="create()" autocomplete="off" spellcheck="false" />
+  <button class="ue-btn primary create-btn" type="button" (click)="create()">Create</button>
+</footer>

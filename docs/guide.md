@@ -206,6 +206,10 @@ await table.move(stock.top!, column);     // thrown there, turned to the zone's 
   where the state says.
 - **Events and sequences**: `move`, `take`, `drop`, `tap` and `refuse`
   events, and `table.run(sequence)` so a deal can't start twice.
+- **Nearer, larger**: a zone's `scale` draws its cards larger (or smaller)
+  than the table's card size - a player's own hand, nearest them. Cards
+  flying in grow or shrink to it on the way. Its `step` is as given, so a
+  scaled fan wants a scaled step.
 
 See the Solitaire demo (Klondike as thirteen zones and their rules),
 Two seats (one `sync` per view), and section 9 of the tour.
@@ -459,18 +463,50 @@ const saved = pieces.state();           // plain data: stacks, tokens, dice, peg
 pieces.restore(saved);
 ```
 
+A player's own chips can be drawn larger and kept the way players keep
+them. `pieces.stack({ ..., scale: 1.4 })` draws a stack's chips at 1.4 times
+the pieces' size: chips paid in grow to it in flight and are set in place
+(the physics knows one size of chip). `sorted: true` keeps a column for each
+value, highest on the left, however chips arrive - so the top of each column
+is one chip of that value to pick up, and a grip lower down takes a handful.
+`stack.moveTo(x, y, duration, scale)` moves a stack and can draw it at a
+new size - a table laid out again for another screen.
+`pieces.draggable({ accepts, canTake, strays: 'home' })` sends chips let go
+anywhere but a stack that takes them back where they came from, instead of
+leaving them a loose stack on the felt: a bettor's chips go only on bets.
+
 - **Chips** are their denomination: a stack is a list of values, bottom
   first, and its worth is their sum. The arithmetic is pure and in node -
   `makeChange`, `payFrom` (exact change from the stack if any chips add
   up, the fewest that do; otherwise the smallest chip whose change lets it
   pay is broken first), `colorUp`, `stackValue`, `exactChips` - over a
   `ChipSet` of any denominations, not only the casino's.
-- **A stack looks like one** from straight above: each chip a thickness
-  further up the board than the one under it, so every chip's rim shows as a
-  sliver, edge spots and all; nudged and turned a little from the stack's
-  seed (`chipStackLayout`: the same mess on every screen, and a chip added
-  never moves the others), twenty to a column. Moves change the stacks at
-  once and fly the chips; `split`, `merge`, `breakChip` and `colorUp` too.
+- **Chips are solids.** The table is drawn from straight above, but chips
+  alone are seen from in front at their own angle (`chipViewOf(board)
+  .elevation`, 50 degrees by default): each a cylinder the shader finds a
+  pixel at a time, its face an ellipse, its striped edge below it, lit and
+  shadowed. A stack is chips piled in height, a chip's thickness each,
+  nudged and turned a little from the stack's seed (`chipStackLayout`: the
+  same mess on every screen, and a chip added never moves the others),
+  twenty to a column. A chip is put, dragged and picked where it rests on
+  the felt, as a flat one would be. Moves change the stacks at once and fly
+  the chips; `split`, `merge`, `breakChip` and `colorUp` too.
+- **Chips land under physics.** A moved chip flies to just over its place
+  and is let fall the last little way onto the chips under it: it clicks,
+  rocks and lies where it came to rest (`chip.lying`), one after another
+  however many come at once. `pieces.knock(stack, towards, force)` shoves a
+  stack: a nudge rocks it back, a blow sends it over, its chips lying spread
+  across the felt - still its own - until `stack.squareUp()`. Underneath is
+  `ChipWorld`, a small deterministic rigid-body world for chips alone
+  (position-based, substepped, a stack one body until it breaks), stepped
+  on the board's clock by `ChipMotion`. `settle: false` on a move skips it.
+- **Thrown chips fly apart.** Let go of a stack fast (`throwFrom`, 700 units
+  a second) and every chip is its own body, flying, tumbling and sliding its
+  own way - off the table's edge, which is a rail. What then depends on the
+  stack: a **sticky** one (`sticky: true`) gathers its chips into a stack
+  again where they came down; any other stops being a stack, and each chip
+  lies where it fell, a stack of its own. `pieces.throwChips(chips, from,
+  velocity)` does the same from code.
 - **Tokens**: a disc or a pill with a label - `D`, `SB`, `PASS` - or a plain
   player colour. `moveTo` slides one, lifted a little; dragged it can be
   flicked.
@@ -505,6 +541,41 @@ Each runs on a channel of the card with a policy for being asked again -
 more, and a third tap calls that off. Throwing a card again to where it is
 already flying, or re-fanning a hand to the places its cards are already
 going, carries on rather than starting over.
+
+### Clips: canned animations as data
+
+A **clip** is a canned animation written as keys instead of code: how long
+it runs, how many things it moves (its *parts*), and for each part and
+channel a track of keys - `{ at, value, ease }`, the ease being how the value
+gets there from the key before (`'Step'` jumps). The channels are the
+offset's: `x`, `y`, `z`, `angle`, `tilt`, `turn` (all three in degrees),
+`scale`, `bow`, `shine`.
+
+```ts
+const twirl: Clip = { name: 'twirl', duration: 1500, parts: 1, tracks: [
+  { part: 0, channel: 'angle', keys: [{ at: 0, value: 0 }, { at: 1500, value: 720, ease: 'Cubic.easeOut' }] },
+] };
+await playClip(board, [stack.top!], twirl, { mirror: true });
+```
+
+`playClip(board, targets, clip)` plays it through the animator on the
+`clip` channel - `targets[i]` is part i, wearing what the clip adds as an
+offset, so a clip never leaves anything anywhere new (a track that does not
+end at rest pops back at the end; `clipPops` finds them). `mirror` runs it
+the other way across, `speed` faster or slower. `idle(board, { clips,
+targets })` is something to do while waiting - clips picked at random and
+played with pauses between until `stop()`: a computer player spinning a chip
+while the human thinks. `sampleTrack`, `sampleClip` and `clipOffset` pose a
+clip at any time, for an editor's scrubbing. The studio's Animation Editor
+makes them.
+
+Chips are solids, and a clip for them must play as solids would.
+`chipClipClashes(clip, { diameter, thickness })` poses every part as it
+plays on a stack (part 0 the top chip, each next part a chip lower, on chips
+that do not move) every 10 ms and answers where one goes through another, or
+down into the stack - three chips juggled and caught top first come down
+through the one caught before them. The studio refuses to export a clip with
+any.
 
 ## Frames, light, trails and overlays
 

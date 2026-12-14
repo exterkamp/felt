@@ -27,17 +27,68 @@ nothing at all. It is 21 kB gzipped, with no dependencies.
 
 - **Cards that feel physical.** You can throw, flick, flip, riffle and fan
   them. A dragged card lifts and leans into the pull.
+- **Any deck.** Twelve deck themes, three face layouts, and cards of a
+  game's own: `CardStyle.faceArt` draws any `suit|rank` as the built-in
+  joker, a picture or words; `backArt` puts a picture on the back; and
+  `suitArt` takes a URL or a character (`'text:★'`) for a suit the package
+  has never heard of. Unknown ranks and suits still paint, as their index
+  and one big glyph.
 - **A table to build games on.** Zones own their cards and rules decide what
   can move where. Drag, flick and tap-to-move all ask those rules, and
-  `sync` shows a game state that lives anywhere.
+  `sync` shows a game state that lives anywhere. `routes(table)` lists
+  every move the rules allow right now, and `routeMap(board)` draws them
+  as arrows, for debugging.
 - **Game plumbing.** Undo and redo, saves that resume on reload,
-  selection and hints, and readouts, toasts and screen-reader announcements.
-- **More than cards.** Chips that make change, a dealer button, seeded dice
-  and a cribbage peg board.
+  selection and hints, turns (`Turns`: passing, skipping, reversing, rounds
+  and a turn's phases), and readouts, toasts and screen-reader
+  announcements. For tutorials, `spotlightOf(board)` darkens the table
+  except for holes cut round zones, cards or rectangles. The holes follow
+  their targets and take the pointer, and a caption with Back and Next sits
+  where it covers none of them.
+- **More than cards.** Chips that make change, drawn as solids at their own
+  angle and landing under physics; a dealer button, seeded dice and a
+  cribbage peg board.
 - **Paint for the felt.** Lettering, outlines, SVG art and nine classic
   borders, enough for blackjack, baccarat and craps layouts.
 - **A real engine.** One loop, scenes, the page lifecycle, lost-context
   recovery, and a deterministic simulation for lockstep multiplayer.
+
+## felt studio
+
+[`studio/`](studio/README.md) is an editor for making whole games on felt
+in the browser, with no code outside it. You lay out the table, script its
+rules, design its menus, play it, and export it as a web page or a desktop
+app.
+
+<table>
+  <tr>
+    <td><img src="docs/images/studio-editor.png" width="420" alt="The studio editing the Blackjack table: the outliner on the left, the table in the viewport, the selected widget's details on the right"></td>
+    <td><img src="docs/images/studio-blackjack-phone.png" width="150" alt="Blackjack on a phone held upright: the dealer at the top, four computer players down the sides, your larger seat across the bottom"></td>
+  </tr>
+</table>
+
+- **A scene is a table of declared things.** It has zones with their
+  rules, felt markings, screen widgets, seats and decks. Each one can have
+  its own script hooks (`onTap`, `onPress`, `aiTurn`, ...).
+- **Pages and flow.** Menus, rules and game-over pages are linked in a
+  graph, so every way a player can move between screens is visible.
+- **Editors for everything a game needs**: decks of any kind (cards of
+  your own, numbers, colours), a chip set with its physics, canned
+  animations, particles, tutorials, statistics and the UI theme.
+- **Every screen.** The Devices tab plays the game on several phones,
+  tablets and laptops at once. A scene can have **layouts** for narrower
+  screens, such as a phone held upright, which move and resize its things
+  without adding or removing any. A game lays itself out again when the
+  phone turns, even mid-hand.
+- **Examples made in it**: Klondike, Crazy Eights, Go Fish, Prism, Hot
+  Streak, and Blackjack at a full table. In Blackjack you bet by dragging
+  chips onto the felt while the computer players bet theirs, with side bets
+  and splits.
+
+```bash
+cd studio && npm install
+scripts/serve.sh               # the studio at localhost:4392 (PORT=... for another)
+```
 
 ## Fast
 
@@ -119,7 +170,7 @@ table.draggable();
 
 ```bash
 npm install && npm run demo    # the demos at localhost:4390
-npm test                       # typecheck and 440 specs
+npm test                       # typecheck and 564 specs
 ```
 
 **[The guide](docs/guide.md)** covers each part in depth.

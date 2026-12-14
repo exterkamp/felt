@@ -1,5 +1,4 @@
 import type { CardSprite } from '../art/card-sprite.js';
-import { buildDeck } from '../core/cards.js';
 import { throwCard } from '../play/flight.js';
 import { flipCard } from '../play/flip.js';
 import { animatorOf } from '../scene/animator.js';
@@ -175,8 +174,8 @@ export function captureTable(table: Table): TableState {
 
 /** Whether a table could show this state: its zones, its cards. */
 export function tableFits(table: Table, state: TableState): boolean {
-  return stateFits(state, table.zones.map((z) => z.id),
-    (table.options.cards ?? buildDeck()).map((c) => c.id));
+  // Every card it can make: the ones it was given, and any made since (spawned mid-game).
+  return stateFits(state, table.zones.map((z) => z.id), table.knownIds());
 }
 
 /**
