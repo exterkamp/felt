@@ -7,6 +7,8 @@ spawned fresh), Prism (a shedding game on a deck all its own: four colours,
 Skip, Turn, +2 and wilds) and Hot Streak (press your luck on a deck of numbers,
 as many of each as it says) ship as examples made entirely in the studio.
 
+![The Project Browser: Klondike, Crazy Eights, Go Fish, Blackjack, Prism, Hot Streak and Chip Tricks as templates, Klondike chosen](../docs/images/studio/browser.webp)
+
 An Angular 22 app (Material 3, NgRx SignalStore, zoneless) in its own
 workspace here, compiling the engine straight from `../src` (tsconfig `paths`)
 so engine and editor change together.
@@ -21,6 +23,8 @@ cd studio && npx ng test --watch=false                            # unit specs
 ```
 
 ## Layout
+
+![The editor on Klondike: the Outliner on the left, the table in the Viewport, Details on the right](../docs/images/studio/klondike.webp)
 
 - `src/project/` - the project format (plain JSON: scenes, zones, labels, script
   source), its storage in IndexedDB and as `.felt.json` files, the script
@@ -120,6 +124,11 @@ A scene is a board with:
   engine's Table remembers every card it has made, so undo and redo can take
   them away and make them again.
 
+<table><tr>
+<td><img src="../docs/images/studio/flow.webp" alt="The Flow tab: the start, Klondike's pages and its table as a graph, linked by buttons and script links"></td>
+<td><img src="../docs/images/studio/page.webp" alt="The paused page edited over the table: its buttons in the centre dock, the selected button's action in Details"></td>
+</tr></table>
+
 **Scripts.** The scene has a script - the deal, the win, and helpers
 everything shares: `setup`, `onTap`, `onPress`, `onMove`, `onTurn`,
 `onTurnEnd`, `onRound`, `onPhase`, `isWon`, `onWin`. So can every zone
@@ -137,6 +146,8 @@ document tabs beside the Viewport. Zones, named labels, buttons and seats
 share one namespace. The editor's Reference tab lists everything.
 
 ## Exporting a game
+
+![An exported Klondike in its own page: its main menu over the table](../docs/images/studio/exported.webp)
 
 The Build tab (File › Build the Game…) holds a project's build settings -
 title, description, version, the surround (the table's felt to the screen's
@@ -166,6 +177,8 @@ with Python, serves it under a path and plays it; `scripts/check-desktop.mjs`
 runs an exported desktop app in real Electron under Xvfb.
 
 ## The UI theme
+
+![The UI Design tab: the theme's button, stat, text and banner styles, every style previewed, a page drawn in them](../docs/images/studio/ui-design.webp)
 
 A game's screen and pages are drawn in one theme (`project/ui-theme.ts`, the
 project's `theme`): tokens (a heading and a body font, muted words, the page
@@ -213,6 +226,8 @@ so it cannot be deleted while the script names it.
 
 ## Particles
 
+![The Particles tab: a confetti effect being tuned, bursting on a felt preview](../docs/images/studio/particles.webp)
+
 A project's particle effects (`particles`, `project/particles.ts`) are the
 engine's `ParticleEffect`s, named: a shape (dot, spark, star, square, ring,
 confetti, heart, diamond), how many and over how long, their life, speed,
@@ -250,6 +265,8 @@ A pile can fan only its last few cards (`fanLast`, Details › Fan Only Last):
 a draw-three waste shows its last three, the rest squared under them.
 
 ## Turns, a computer, and losing
+
+![Crazy Eights playing in the editor: your turn against West and East, round 4](../docs/images/studio/turns.webp)
 
 **Go Fish** (Card Games templates) is the turn-based example: two seats, you
 and the computer, in turn order (World Settings › Turns), the computer's
@@ -306,6 +323,8 @@ again from inside `onTurnEnd` is an error. The events `turn` (with `round`
 and `count`), `turnEnd`, `round` and `phase` are recorded for statistics.
 
 ## Events and statistics
+
+![The Statistics tab: the game's statistics on the left, its event log on the right](../docs/images/studio/statistics.webp)
 
 Every game records everything that happens in it, in order
 (`project/stats.ts` lists every kind and its fields): `game` (dealt),
@@ -364,6 +383,8 @@ disabled when there is nothing to undo or redo.
 
 ## Seeing where cards can go
 
+![Crazy Eights with Routes on: an arrow from your hand to the discard pile, where its cards could go now](../docs/images/studio/routes.webp)
+
 **While making the game** - no game played - **Routes** (over the viewport)
 draws an arrow from each zone to every zone its cards could ever reach by
 the rules, and Details, for the selected zone, lists every zone with
@@ -402,6 +423,8 @@ no arrows: none of it is yours to move. It is the engine's
 `routeMap(board).show(table)` (and `routes(table)` for the data).
 
 ## Decks of any kind
+
+![The Deck Editor: every card of the deck drawn as it plays, one card large, how its picture and words are drawn edited beside it](../docs/images/studio/deck-editor.webp)
 
 A deck is a grid - its ranks by its suits - again for every pack, and then
 whatever the game needs on top, all declared on the deck (Details, with the
@@ -455,6 +478,11 @@ number, draw and play or Pass - with a +2 or +4 drawing the next player's
 cards before passing over them, and a Last card! button: down to two on
 your turn, press it before you play, or draw two when you get down to one.
 
+<table><tr>
+<td><img src="../docs/images/studio/prism.webp" alt="Prism playing: a deck of four colours with Skip, Turn and +2 cards"></td>
+<td><img src="../docs/images/studio/hot-streak.webp" alt="Hot Streak playing: number cards and a ×2 dealt, Flip and Stay"></td>
+</tr></table>
+
 **Hot Streak** is the other: a deck with no suits at all, every card an extra
 - `0` to `12`, as many of each as its number (counts), `+2` to `+10` and `x2`,
 and three each of `Lock`, `Rush` and `Shield` over pictures: 94. Each number
@@ -470,6 +498,8 @@ for real: Flip, a ×2, a Shield, West's bust, the Shield saving yours, a Lock
 you aim at East, and Stay.
 
 ## Chips
+
+![The Chip Editor: the set's denominations, their colours, look, motion and physics, and a live table to try them on](../docs/images/studio/chip-editor.webp)
 
 A project has one chip set, declared in `project.chips` and edited in the
 **Chips** tab (Window › Chip Editor):
@@ -497,6 +527,8 @@ came down.
 Changing the set rebuilds the table; everything else is felt on the next move.
 
 ## Animations
+
+![The Animation Editor: a chip flip clip, its tracks and keys on a timeline, a chip stack previewing it](../docs/images/studio/animation-editor.webp)
 
 The **Animations** tab (Window › Animation Editor) is the project's canned
 animations: clips of keys, played on things without changing the game - the
@@ -545,6 +577,8 @@ stack - the house filling its rack, a player buying in. A stack's
 `{ scale: 1.4 }` draws its chips larger, and `{ sorted: true }` keeps a column
 a colour, as a player does, so the top of each is one chip to drag; a zone's
 Card Size (Details) draws its cards larger - a player's own seat, nearest them.
+![Blackjack at a full table in the editor: you and four computer players, chips on every spot, Hit, Stand, Double, Split and Surrender](../docs/images/studio/blackjack.webp)
+
 The **Blackjack** example is a whole table on it: you and four computer
 players - one by the book, one wild, one timid, one by gut - every bet in
 chips: a main bet and Perfect Pairs, 21+3, Lucky Ladies and Buster side bets,
@@ -577,6 +611,8 @@ The **Chip Tricks** example shows it all off: three players fidgeting, and a
 button for every trick on your own stack and on a row of cards.
 
 ## Tutorials
+
+![Klondike's tutorial at step 3 of 10: the table darkened but for the ace and the foundations, a caption saying what to do](../docs/images/studio/tutorial.webp)
 
 A scene's **Tutorials** tab holds walkthroughs that teach the rules one step
 at a time, on a deal you choose. Each step darkens the table except what it
@@ -619,6 +655,8 @@ is dealt. Klondike and Crazy Eights each come with one
 
 ## Trying it on every screen
 
+![The Devices tab: Klondike on a phone held upright and on its side, at one scale, Check Layouts saying everything fits](../docs/images/studio/devices.webp)
+
 The Devices tab plays the game on several screens at once - phones,
 tablets, laptops, either way up, or a custom size - all at one scale, so
 their sizes compare truly. Each is the exported player itself (the same
@@ -633,6 +671,8 @@ devices are shown is an editor preference, kept in this browser, not in
 the project (`app/shared/device-preview.ts`, `app/editor/devices-panel.ts`).
 
 ## Layouts for every screen
+
+![Blackjack played in the editor with the play area as narrow as a phone: the Tall layout, the dealer at the top, your seat across the bottom](../docs/images/studio/layout-tall.webp)
 
 A scene has one set of things - zones, felt marks, screen widgets, points -
 and its own layout of them. A **layout** (World Settings › Layouts) is that

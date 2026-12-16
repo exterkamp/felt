@@ -67,6 +67,21 @@ app.
   </tr>
 </table>
 
+<table>
+  <tr>
+    <td><img src="docs/images/studio/flow.webp" width="200" alt="The Flow tab: pages and the table as a graph"></td>
+    <td><img src="docs/images/studio/deck-editor.webp" width="200" alt="The Deck Editor: every card drawn as it plays"></td>
+    <td><img src="docs/images/studio/chip-editor.webp" width="200" alt="The Chip Editor: denominations, look, motion and physics"></td>
+    <td><img src="docs/images/studio/animation-editor.webp" width="200" alt="The Animation Editor: a chip flip on a timeline"></td>
+  </tr>
+  <tr>
+    <td><img src="docs/images/studio/devices.webp" width="200" alt="The Devices tab: one game on several screens at once"></td>
+    <td><img src="docs/images/studio/ui-design.webp" width="200" alt="The UI Design tab: the theme's styles"></td>
+    <td><img src="docs/images/studio/routes.webp" width="200" alt="Routes: arrows where cards could go now"></td>
+    <td><img src="docs/images/studio/tutorial.webp" width="200" alt="A tutorial step: the table darkened but for what to touch"></td>
+  </tr>
+</table>
+
 - **A scene is a table of declared things.** It has zones with their
   rules, felt markings, screen widgets, seats and decks. Each one can have
   its own script hooks (`onTap`, `onPress`, `aiTurn`, ...).
